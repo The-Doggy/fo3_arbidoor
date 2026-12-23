@@ -1170,6 +1170,221 @@ void test_scenes() {
   CHECK(at<float>(dad, REF_POS) == 0x000457C2 && stages.size() == 1);
 }
 
+// ---- people who stop walking, and playing scenes ----
+
+std::vector<uint32_t> started; // quests set to running
+void __thiscall fake_run(void *q, bool on) { started.push_back(id_of((Ptr)q)); at<uint8_t>(q, QUEST_FLAGS) |= on; }
+void *__thiscall fake_trip(void *t) { memset(t, 0xEE, 0x34); return t; }
+std::vector<Ptr> trips;
+void __thiscall fake_travel(void*, void *trip) { trips.push_back((Ptr)trip); }
+
+void test_rescue() {
+  World w;
+  vault = &w;
+  static Node steps;
+  Ptr cell = w.add(T_CELL), other = w.add(T_CELL), world = w.add(T_WRLD), out1 = w.add(T_CELL), out2 = w.add(T_CELL);
+  at<Ptr>(out1, CELL_WORLD) = at<Ptr>(out2, CELL_WORLD) = world;
+  // broken steel is the third file here. another mod has a quest with the same number
+  Ptr steel = w.add(T_QUST, 0, 0x030011AD), odd = w.add(T_QUST, 0, 0x050011AD);
+  at<const char*>(steel, QUEST_EDITOR_NAME) = "DLC03BS3";
+  at<const char*>(odd, QUEST_EDITOR_NAME) = "Something";
+  w.add(T_QUST, 0, 0x04005846); // no name, but the only one
+  w.publish();
+  CHECK(load_order(M_GAME) == 0 && load_order(M_STEEL) == 3 && load_order(M_LOOKOUT) == 4 && load_order(M_PITT) == -1);
+  find_walks();
+  uint32_t ours = 0, steels = 0;
+  for (auto &i : walks) {
+    CHECK(i.mod < M_COUNT && i.id && i.id < 0x1000000 && *i.name);
+    ours += i.mod == M_GAME;
+    steels += i.mod == M_STEEL || i.mod == M_LOOKOUT;
+  }
+  CHECK(ours > 40 && rescue.walks.size() == ours + steels);
+
+  Ptr marker = w.add(T_REFR), man = w.add(T_ACHR), pack = w.add(0x49, 0, rescue.walks.begin()->first), third = w.add(T_ACRE);
+  static uint8_t proc[0x40], loc[0x10], pm[0x40], menus[MENU_COUNT];
+  static Ptr people[3];
+  people[0] = third; // not in the near part of the list
+  people[1] = man;
+  at<Ptr*>(pm, PM_ACTORS) = people;
+  at<uint32_t>(pm, PM_BEGIN) = 1;
+  at<uint32_t>(pm, PM_END) = 3; // the last is empty
+  addr.actors = (uint32_t)pm;
+  addr.menus = (uint32_t)menus;
+  addr.set_pos = (uint32_t)fake_pos;
+  menus[MENU_HUD - MENU_FIRST] = 1;
+  at<Ptr>(man, ACTOR_PROCESS) = proc;
+  at<Ptr>(proc, PROCESS_PACKAGE) = pack;
+  at<uint8_t>(pack, PACK_TYPE) = PACK_TRAVEL;
+  at<Ptr>(pack, PACK_LOCATION) = loc;
+  at<Ptr>(loc, LOC_REF) = marker;
+  at<Ptr>(man, REF_CELL) = at<Ptr>(marker, REF_CELL) = cell;
+  at<float>(marker, REF_POS) = 1000;
+  at<float>(marker, REF_POS + 8) = 30;
+  auto x = [&]() -> float& { return at<float>(man, REF_POS); };
+  auto run = [](int seconds) { for (int i = 0 ; i < seconds * 10 ; i++) { fake_now += 100; watch_walks(); } };
+  auto fresh = [&] { rescue.actors.clear(); x() = at<float>(man, REF_POS + 8) = 0; };
+
+  for (int i = 0 ; i < 40 ; i++) { x() += 20; run(1); } // walks
+  CHECK(x() == 800);
+  run(15); // a break
+  CHECK(x() == 800);
+  menus[MENU_HUD - MENU_FIRST + 5] = 1;
+  run(100); // you talk to him
+  CHECK(x() == 800);
+  menus[MENU_HUD - MENU_FIRST + 5] = 0;
+  run(7);
+  CHECK(x() == 1000 && at<float>(man, REF_POS + 8) == 30);
+  x() = 700; // slides back: twice, no more
+  run(17);
+  CHECK(x() == 1000);
+  x() = 700;
+  run(100);
+  CHECK(x() == 700 && rescue.actors.size() == 1);
+  at<Ptr>(proc, PROCESS_PACKAGE) = marker; // does something else now
+  run(1);
+  CHECK(rescue.actors.empty());
+  at<Ptr>(proc, PROCESS_PACKAGE) = pack;
+
+  fresh(); // runs in circles
+  for (int i = 0 ; i < 85 ; i++) { x() = i % 2 * 50; run(1); }
+  CHECK(x() != 1000);
+  for (int i = 0 ; i < 10 && x() != 1000 ; i++) { x() = i % 2 * 50; run(1); }
+  CHECK(x() == 1000);
+
+  // who must be left alone
+  auto stays = [&] { fresh(); run(60); return x() == 0; };
+  CHECK(!stays());
+  at<uint32_t>(man, LIFE_STATE) = 2; CHECK(stays()); at<uint32_t>(man, LIFE_STATE) = 0;
+  at<uint32_t>(man, F_FLAGS) = FLAG_DISABLED; CHECK(stays()); at<uint32_t>(man, F_FLAGS) = 0;
+  at<Ptr>(marker, REF_CELL) = other; CHECK(stays());
+  at<Ptr>(marker, REF_CELL) = 0; CHECK(stays());
+  at<Ptr>(marker, REF_CELL) = out1; at<Ptr>(man, REF_CELL) = out2; CHECK(!stays()); // both outside
+  at<Ptr>(marker, REF_CELL) = at<Ptr>(man, REF_CELL) = cell;
+  at<uint32_t>(loc, LOC_RADIUS) = 1200; CHECK(stays()); at<uint32_t>(loc, LOC_RADIUS) = 0;
+  at<uint8_t>(loc, LOC_TYPE) = 1; CHECK(stays()); at<uint8_t>(loc, LOC_TYPE) = 0;
+  at<uint8_t>(pack, PACK_TYPE) = 5; CHECK(stays()); at<uint8_t>(pack, PACK_TYPE) = PACK_TRAVEL;
+  at<uint32_t>(pack, F_ID) = 0x123; CHECK(stays()); at<uint32_t>(pack, F_ID) = rescue.walks.begin()->first;
+  at<Ptr>(proc, PROCESS_PACKAGE) = 0; CHECK(stays()); at<Ptr>(proc, PROCESS_PACKAGE) = pack;
+  at<uint32_t>(pm, PM_END) = 5000; CHECK(stays());
+  addr.actors = 0x10; CHECK(stays());
+  rescue.actors.clear();
+}
+
+void test_play() {
+  World w;
+  vault = &w;
+  static uint8_t player[0x700], proc_none[4];
+  static Ptr player_ptr = player;
+  addr.player = (uint32_t)&player_ptr;
+  addr.stage_fn = (uint32_t)fake_stage;
+  addr.quest_run = (uint32_t)fake_run;
+  addr.travel_new = (uint32_t)fake_trip;
+  addr.travel = (uint32_t)fake_travel;
+  addr.console = 0x10; // not there
+  at<Ptr>(player, REF_CELL) = w.add(T_CELL);
+  for (auto &c : childhood)
+    w.add(T_QUST, 0, c.quest);
+  Ptr geck = w.add(T_QUST, 0, 0x14E8E), trigger = w.add(T_REFR, 0, 0x22FC1), cell = w.add(T_CELL, 0, 0x18527);
+  Ptr lookout = w.add(T_QUST, 0, 0x02005846), hall = w.add(T_REFR, 0, 0x0200359F), house = w.add(T_CELL, 0, 0x02002881);
+  Ptr beacon = w.add(T_REFR, 0, 0x7C709), world = w.add(T_WRLD, 0, WASTELAND), field = w.add(T_CELL);
+  w.add(T_QUST, 0, 0x01000802);
+  at<Ptr>(field, CELL_WORLD) = world;
+  at<Ptr>(beacon, REF_CELL) = field;
+  at<float>(beacon, REF_POS) = 1000;
+  at<float>(trigger, REF_POS + 4) = 77;
+  at<float>(trigger, REF_ANGLE + 8) = 3;
+  static uint8_t info[2] = { 30, 1 };
+  at<Node>(geck, QUEST_STAGES) = { info, 0 };
+  at<uint8_t>(geck, QUEST_STAGE) = 200;
+  at<uint8_t>(geck, QUEST_FLAGS) = 0x40 | QUEST_COMPLETED;
+  w.publish();
+  auto stage = [&](uint32_t q) -> uint8_t& { return at<uint8_t>(w.forms[q], QUEST_STAGE); };
+  auto run = [](int seconds) { for (int i = 0 ; i < seconds * 10 ; i++) { fake_now += 100; watch_scenes(0); watch_play(); } };
+  typedef std::vector<std::pair<uint32_t, int> > Steps;
+
+  // the command: two bytes for how many, two for the length, then the text
+  auto type = [](const char *text) {
+    std::string d("....", 4); // starts at an offset
+    d += std::string(text ? "\1\0" : "\0\0", 2);
+    if (text)
+      d += std::string(1, (char)strlen(text)) + '\0' + text;
+    d += std::string(8, 0x55);
+    double result = 9;
+    uint32_t offset = 4;
+    CHECK(cmd_play_scene(0, (const uint8_t*)d.data(), 0, 0, 0, 0, &result, &offset) && result == 0 && offset == 4);
+  };
+  stages.clear();
+  play.want = -1;
+  type(0); type("nonsense"); type("pitt"); // no pitt here
+  CHECK(play.want == -1);
+  type("GECK");
+  CHECK(play.want == scene_named("geck") && play.want >= 0);
+  CHECK(play_scene_command()->param_count == 1 && play_scene_command()->params[0].optional);
+
+  // the childhood is over: straight to the scene
+  for (auto &c : childhood) stage(c.quest) = c.end;
+  run(1);
+  CHECK(stages.empty()); // still loading
+  run(10);
+  CHECK((stages == Steps{ { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }));
+  CHECK(started == std::vector<uint32_t>{ 0x14E8E } && info[1] == 0 && at<uint8_t>(geck, QUEST_FLAGS) == (0x40 | QUEST_RUNNING));
+  CHECK(trips.size() == 1 && at<Ptr>(trips[0], 0) == 0 && at<Ptr>(trips[0], 4) == cell && at<float>(trips[0], 0xC) == 77
+        && at<float>(trips[0], 0x1C) == 3 && at<uint8_t>(trips[0], 0x20) == 1 && at<Ptr>(trips[0], 0x2C) == 0);
+  CHECK(play.want == -1);
+
+  type("mansion"); run(5);
+  CHECK(trips.size() == 2 && at<Ptr>(trips[1], 4) == house && stage(0x02005846) == 140);
+  type("abduction"); run(5);
+  CHECK(trips.size() == 3 && at<Ptr>(trips[2], 0) == world && at<Ptr>(trips[2], 4) == 0 && at<float>(trips[2], 8) == 1200);
+
+  // a childhood scene again: that one and all after it are new
+  stages.clear();
+  started.clear();
+  type("party"); run(5);
+  CHECK((stages == Steps{ { Q_PARTY, 0 } }) && stage(Q_BABY) == 100 && stage(Q_GOAT) == 0 && stage(Q_ESCAPE) == 0);
+  CHECK(play.want == -1);
+
+  // from a new game: ends what comes before, and the last one starts it
+  for (auto &c : childhood) stage(c.quest) = 0;
+  stage(Q_BIRTH) = 10;
+  stages.clear();
+  type("goat"); run(60);
+  CHECK((stages == Steps{ { Q_BIRTH, 100 }, { Q_BABY, 100 }, { Q_PARTY, 10 }, { Q_PARTY, 100 } }));
+  CHECK(play.want == -1 && stage(Q_GOAT) == 5);
+
+  // and all of it for a scene from later
+  stages.clear();
+  type("geck"); run(30);
+  CHECK((stages == Steps{ { Q_GOAT, 100 } }));
+  stage(Q_ESCAPE) = 2; run(10); // she's still walking to you
+  CHECK(stages.size() == 1 && play.want >= 0);
+  stage(Q_ESCAPE) = 3; run(30);
+  CHECK((stages == Steps{ { Q_GOAT, 100 }, { Q_ESCAPE, 4 }, { Q_ESCAPE, 200 }, { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }));
+
+  // from the .ini, each time a save is loaded
+  stages.clear();
+  Ini ini;
+  ini.parse("play_scene = Geck");
+  st.cfg.read(ini);
+  play_from_ini(); run(5);
+  play_from_ini(); run(5);
+  CHECK(stages.size() == 6);
+  st.cfg.play_scene = "";
+  type("geck"); play_from_ini(); run(5); // loading a save calls it off
+  CHECK(stages.size() == 6);
+
+  // every scene has what it needs
+  std::set<std::string> names;
+  for (auto &s : play_scenes) {
+    CHECK(names.insert(s.name).second && *s.what && !s.childhood == (s.set[0].quest || s.marker));
+    CHECK(!s.marker == !s.place && (s.childhood < CHILDHOOD));
+  }
+  // an unknown exe: nothing happens
+  addr.stage_fn = 0x10;
+  type("geck"); run(5);
+  CHECK(stages.size() == 6 && trips.size() == 6);
+}
+
 int main() {
   test_core();
   test_files();
@@ -1183,6 +1398,8 @@ int main() {
   test_reload_files();
   test_running();
   test_scenes();
+  test_rescue();
+  test_play();
   printf("%d checks, %d failed\n", checks, failed);
   return failed != 0;
 }

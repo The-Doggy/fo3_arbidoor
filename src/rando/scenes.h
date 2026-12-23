@@ -11,8 +11,10 @@ namespace rando {
 
 enum {
   Q_BIRTH = 0x0001F388, Q_BABY = 0x00014E83, Q_PARTY = 0x00014E84, Q_GOAT = 0x00014E85, // CG00 to CG03
+  Q_ESCAPE = 0x00014E86, // CG04
   STAGE_END = 100, // each cleans up and starts the next one
-  QUEST_STAGE = 0x60, REF_POS = 0x2C, REF_SCALE = 0x38,
+  QUEST_FLAGS = 0x3C, QUEST_STAGES = 0x44, QUEST_STAGE = 0x60, QUEST_RUNNING = 1, QUEST_COMPLETED = 2,
+  REF_POS = 0x2C, REF_SCALE = 0x38,
   ID_BABY_DAD = 0x0002EA4D
 };
 
@@ -50,22 +52,38 @@ struct {
   uint32_t (*clock)() = [] { return (uint32_t)GetTickCount(); }; // so tests can be quick
 } scene;
 
-// skip 1: birth. 2: everything until you wake up in 'escape!'. 3: until the party
+// in the order you play them, and the stage where they end
+static const struct { uint32_t quest; int end; } childhood[] = {
+  { Q_BIRTH, STAGE_END }, { Q_BABY, STAGE_END }, { Q_PARTY, STAGE_END }, { Q_GOAT, STAGE_END }, { Q_ESCAPE, 200 }
+};
+enum { CHILDHOOD = sizeof(childhood) / sizeof(*childhood) };
+
+// the first that isn't done, a finished one stays at its last stage
+inline int childhood_now() {
+  int i = 0;
+  while (i < CHILDHOOD && stage_of(childhood[i].quest) >= childhood[i].end)
+    i++;
+  return i;
+}
+
+// ends what comes before childhood[goal], one step each time it is called.
 // goes through the same steps as playing it, so the game sets up everything
-inline void skip_scenes(int skip) {
+inline void skip_childhood(int goal) {
   static const struct { uint32_t quest; int from, to; } steps[] = {
     { Q_BIRTH, 10, STAGE_END }, // before that the screen is still black
     { Q_BABY, 5, STAGE_END },
     { Q_PARTY, 10, STAGE_END },
     { Q_PARTY, 5, 10 }, // this is where you get the pip-boy
-    { Q_GOAT, 5, STAGE_END }
+    { Q_GOAT, 5, STAGE_END },
+    { Q_ESCAPE, 4, 200 },
+    { Q_ESCAPE, 3, 4 } // amata talks to you, this is when you can move
   };
-  if (scene.ms < 2000) // let it load
+  int now = childhood_now();
+  if (scene.ms < 2000 || now >= goal || now >= CHILDHOOD || scene.quest != childhood[now].quest) // let it load
     return;
   for (auto &s : steps)
-    if (scene.quest == s.quest && scene.stage >= s.from && scene.stage < s.to
-        && (skip == 2 || s.quest == Q_BIRTH || (skip == 3 && s.quest == Q_BABY))) {
-      set_stage(s.quest, s.to, "skip_intro");
+    if (scene.quest == s.quest && scene.stage >= s.from && scene.stage < s.to) {
+      set_stage(s.quest, s.to, "skipping the childhood");
       return;
     }
 }
@@ -142,15 +160,10 @@ inline void help_dad(uint32_t passed) {
 
 // call this now and then while the player is in the world
 inline void watch_scenes(int skip) {
-  uint32_t now = scene.clock(), quest = 0;
-  int stage = -1;
-  // a finished one stays at 100, so the first that isn't is the current one
-  for (uint32_t q : { Q_BIRTH, Q_BABY, Q_PARTY, Q_GOAT }) {
-    stage = stage_of(q);
-    quest = q;
-    if (stage < STAGE_END)
-      break;
-  }
+  uint32_t now = scene.clock();
+  auto &current = childhood[std::min(childhood_now(), CHILDHOOD - 1)];
+  uint32_t quest = current.quest;
+  int stage = stage_of(quest);
   static bool told = false;
   if (stage < 0 && !told) {
     log("SKIPPED skip_intro and helping dad: quest %08X not found", quest);
@@ -164,10 +177,10 @@ inline void watch_scenes(int skip) {
   } else
     scene.ms += passed;
   scene.last = now;
-  if (stage <= 0 || stage >= STAGE_END)
+  if (stage <= 0 || stage >= current.end)
     return;
-  if (skip)
-    skip_scenes(skip);
+  if (skip) // 1: birth. 2: everything until you wake up in 'escape!'. 3: until the party
+    skip_childhood(skip == 1 ? 1 : skip == 2 ? 4 : 2);
   help_dad(passed);
 }
 

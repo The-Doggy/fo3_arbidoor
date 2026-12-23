@@ -6,7 +6,7 @@
 #include "filehook.h"
 #include "forms.h"
 #include "player.h"
-#include "scenes.h"
+#include "play.h"
 #include "../fose_types.h"
 
 namespace rando {
@@ -91,7 +91,7 @@ inline void apply_forms() {
 inline std::string not_on(const Ini &ini) { // so a log says what it was made with
   std::string set;
   for (auto &i : ini.vals)
-    if (i.first != "seed" && i.second != "1" && i.first.find("_enabled") == std::string::npos)
+    if (i.first != "seed" && !i.second.empty() && i.second != "1" && i.first.find("_enabled") == std::string::npos)
       set += " " + i.first + "=" + i.second;
   return set;
 }
@@ -167,8 +167,10 @@ inline void tick() {
   st.played = true;
   if (at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
     pl.been_outside = true;
-  else if (!pl.been_outside)
-    watch_scenes(st.cfg.skip_intro);
+  watch_scenes(pl.been_outside || play.want >= 0 ? 0 : st.cfg.skip_intro);
+  if (st.cfg.help_stuck)
+    watch_walks();
+  watch_play();
   // the scenes in vault 101 were made for normal gravity
   bool on = st.cfg.gravity && (pl.been_outside || !st.cfg.safe_story);
   if (on || pl.base_gravity != 0) // it was on before, so put it back
@@ -196,8 +198,18 @@ void on_save(void*) {
   uint8_t done = (pl.stats_done ? 1 : 0) | (pl.been_outside ? 2 : 0);
   st.save->WriteRecord(REC_STATS, 1, &done, 1);
 }
+inline void play_from_ini() {
+  play.want = -1; // not the one of the game before
+  rescue.actors.clear();
+  if (!st.cfg.play_scene.empty() && st.cfg.play_scene != "0") {
+    std::string wrong = ask_for_scene(st.cfg.play_scene);
+    if (!wrong.empty())
+      log("SKIPPED play_scene: %s", wrong.c_str());
+  }
+}
 void on_load(void*) {
   log("loaded a save");
+  play_from_ini();
   uint32_t type, version, len;
   pl.stats_done = pl.been_outside = false;
   while (st.save->GetNextRecordInfo(&type, &version, &len)) {
@@ -210,6 +222,7 @@ void on_load(void*) {
 }
 void on_new_game(void*) {
   log("new game, or a save without data from this mod");
+  play_from_ini();
   pl.stats_done = pl.been_outside = false;
 } // also for saves from before the mod
 
@@ -259,7 +272,9 @@ inline bool start(const FOSEInterface *fose, int version) {
   st.stage_next = hook_call(addr.stage_call, addr.stage_fn, (uint32_t)stage_hook, "logging quest stages");
   st.frame_next = hook_call(addr.frame_call, addr.frame_fn, (uint32_t)frame_hook, "gravity, player stats and new games");
 
-  fose->SetOpcodeBase(0x3AB0); // we have no commands, but saves are tagged with it
+  fose->SetOpcodeBase(0x3AB0); // saves are tagged with it too
+  if (!fose->RegisterCommand(play_scene_command()))
+    log("SKIPPED the PlayScene command: FOSE said no");
   uint32_t me = fose->GetPluginHandle();
   st.save = (const FOSESerializationInterface*)fose->QueryInterface(kInterface_Serialization);
   if (st.save) {

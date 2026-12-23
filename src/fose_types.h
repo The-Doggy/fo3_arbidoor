@@ -7,7 +7,7 @@ struct FOSEInterface {
   uint32_t runtimeVersion;
   uint32_t editorVersion;
   uint32_t isEditor;
-  bool (*RegisterCommand)(void *info); // unused
+  bool (*RegisterCommand)(struct CommandInfo *info); // copies it
   // opcodes identify the plugin in saves too
   void (*SetOpcodeBase)(uint32_t opcode);
   void *(*QueryInterface)(uint32_t id);
@@ -15,6 +15,23 @@ struct FOSEInterface {
   // invalid if called at any other time, so call it once and save the result
   uint32_t (*GetPluginHandle)(void);
   // more unused data after this
+};
+
+struct ParamInfo {
+  const char *type_name;
+  uint32_t type; // 0 is text
+  uint32_t optional;
+};
+
+// a console / script command
+struct CommandInfo {
+  const char *name, *short_name;
+  uint32_t opcode; // FOSE fills this in
+  const char *help;
+  uint16_t needs_ref, param_count;
+  ParamInfo *params;
+  void *execute, *parse, *eval; // no parse is the default one
+  uint32_t flags;
 };
 
 struct PluginInfo {

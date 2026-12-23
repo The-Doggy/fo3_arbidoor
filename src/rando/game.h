@@ -25,7 +25,14 @@ struct {
            stage_call = 0x00524FE3, // the SetStage command: call TESQuest::SetStage(stage)
            stage_fn   = 0x0055C9C0,
            set_pos    = 0x00522910, // SetPos command: (ref, 'X' to 'Z', value)
-           open_state = 0x0044DF30; // what GetOpenState calls: (ref)
+           open_state = 0x0044DF30, // what GetOpenState calls: (ref)
+           quest_run  = 0x0055C690, // TESQuest::SetRunning(bool)
+           travel_new = 0x00432E50, // constructor of a trip, 0x34 bytes
+           travel     = 0x007882F0, // PlayerCharacter: go on that trip, like fast travel
+           actors     = 0x0107C0A0, // ProcessManager, not a pointer to it
+           menus      = 0x011797C4, // a bool for each menu
+           console    = 0x0062B5D0, // the console: (bool create)
+           console_print = 0x0062B190; // its Print(format, va_list)
 } addr;
 
 enum FormType {
@@ -123,7 +130,7 @@ enum {
   ARMO_SLOTS = 0x74, ARMO_FLAGS = 0x78, ARMO_NONPLAYABLE = 0x40,
   AMMO_FLAGS = 0xA0, AMMO_NONPLAYABLE = 0x2,
   // placed references, actors, cells
-  REF_BASE = 0x1C, REF_CELL = 0x3C, CELL_WORLD = 0xC0,
+  REF_ANGLE = 0x20, REF_BASE = 0x1C, REF_CELL = 0x3C, CELL_WORLD = 0xC0,
   ACTOR_PROCESS = 0x60, PROCESS_LEVEL = 0x28, ACTOR_VALUES = 0x9C,
   // vtable offsets
   VT_SET_ACTOR_VALUE = 0x390, VT_CHAR_CONTROLLER = 0x288, VT_BASE_VALUE = 0x4,
