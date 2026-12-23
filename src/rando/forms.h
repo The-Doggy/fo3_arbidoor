@@ -7,6 +7,7 @@
 // as long as the active DLCs/mods are the same.
 #pragma once
 
+#include <set>
 #include <unordered_set>
 #include "game.h"
 
@@ -171,7 +172,8 @@ inline void shuffle_menus(uint64_t seed) {
 
 // ---- items ----
 
-enum { ITEM_KEEP, ITEM_THING, ITEM_STACK, ITEM_WEAPON, ITEM_THROWN, ITEM_BODY, ITEM_HEAD, ITEM_KINDS };
+enum { ITEM_KEEP, ITEM_THING, ITEM_STACK, ITEM_WEAPON, ITEM_THROWN, ITEM_BODY, ITEM_HEAD,
+       ITEM_KID_BODY, ITEM_KID_HEAD, ITEM_KINDS };
 
 struct Items {
   std::vector<Ptr> pool[ITEM_KINDS];
@@ -206,11 +208,20 @@ struct Items {
     }
     return ITEM_KEEP;
   }
-  Items(Forms &f) {
+  // 'kids' and 'adults': clothes they wear in the unchanged game. nothing in an
+  // item says who it fits, so that's how we know
+  Items(Forms &f, const std::unordered_set<void*> &kids, const std::unordered_set<void*> &adults) {
     for (int type : { T_WEAP, T_ARMO, T_AMMO, T_MISC, T_ALCH, T_BOOK })
       for (Ptr p : f.of[type]) {
-        pool[loot_kind(p)].push_back(p);
-        pool[gear_kind(p)].push_back(p);
+        int gear = gear_kind(p);
+        bool clothes = gear == ITEM_BODY || gear == ITEM_HEAD, kid = clothes && kids.count(p);
+        if (!kid || adults.count(p)) { // adults put on what they carry, so not as loot either
+          pool[loot_kind(p)].push_back(p);
+          pool[gear].push_back(p);
+        }
+        // some hats are for both, but a body that adults wear is an adult's
+        if (kid && (gear == ITEM_HEAD || !adults.count(p)))
+          pool[gear == ITEM_BODY ? ITEM_KID_BODY : ITEM_KID_HEAD].push_back(p);
       }
   }
   Ptr pick(int kind, Rng &rng) { return pool[kind][rng.below(pool[kind].size())]; }
@@ -239,10 +250,42 @@ inline int entry_form_offset(Forms &f) {
   return hit[0] * 100 > total * 95 ? 0 : hit[1] * 100 > total * 95 ? 4 : -1;
 }
 
-inline void shuffle_items(Forms &f, const Config &c, uint64_t seed) {
-  Items items(f);
-  int entry = entry_form_offset(f), n_loot = 0, n_weap = 0, n_armo = 0;
-  Rng loot(seed, "loot"), weap(seed, "npc_weapons"), armo(seed, "npc_armor");
+// 1 child, 0 adult, -1 no idea
+inline int is_child(Ptr npc) {
+  Ptr race = at<Ptr>(npc, NPC_RACE);
+  return !readable(race, RACE_FLAGS + 4) ? -1 : (at<uint32_t>(race, RACE_FLAGS) & RACE_CHILD) != 0;
+}
+
+// 'kid_ids': clothes known to be for children, also if nobody wears them
+inline void shuffle_items(Forms &f, const Config &c, uint64_t seed, const std::set<uint32_t> &kid_ids) {
+  int entry = entry_form_offset(f), n_loot = 0, n_weap = 0, n_armo = 0, n_kids = 0;
+
+  // who has what before we touch it. [0] adults, [1] children, with all the
+  // leveled lists their things come from
+  std::unordered_set<void*> has[2];
+  for (Ptr npc : f.of[T_NPC]) {
+    int child = is_child(npc);
+    if (is_player(npc) || child < 0)
+      continue;
+    auto &mine = has[child];
+    std::vector<Ptr> todo;
+    auto visit = [&](Ptr p) {
+      if (f.known.count(p) && mine.insert(p).second && type_of(p) == T_LVLI)
+        todo.push_back(p);
+    };
+    each(npc, ACTOR_ITEMS, [&](void *&e) { visit(((ItemCount*)e)->form); });
+    if (entry >= 0)
+      for (size_t i = 0 ; i < todo.size() ; i++) { // grows
+        Ptr list = todo[i];
+        each(list, LIST_ENTRIES, [&](void *&e) { visit(at<Ptr>(e, entry)); });
+      }
+  }
+  for (Ptr p : f.of[T_ARMO])
+    if (kid_ids.count(id_of(p)))
+      has[1].insert(p);
+  Items items(f, has[1], has[0]);
+  Rng loot(seed, "loot"), weap(seed, "npc_weapons"), armo(seed, "npc_armor"),
+      kid_armo(seed, "child_armor");
 
   auto swap_loot = [&](Ptr &p) {
     int kind = Items::loot_kind(p);
@@ -271,31 +314,32 @@ inline void shuffle_items(Forms &f, const Config &c, uint64_t seed) {
       swap_loot(p);
   };
 
-  // leveled lists that people get their inventory from count as gear
-  std::unordered_set<void*> gear_lists;
-  std::vector<Ptr> todo;
-  auto visit = [&](Ptr p) {
-    if (p && f.known.count(p) && type_of(p) == T_LVLI && gear_lists.insert(p).second)
-      todo.push_back(p);
+  // children only trade clothes with each other
+  auto swap_kid = [&](Ptr &p) {
+    int kind = Items::gear_kind(p);
+    if (kind != ITEM_BODY && kind != ITEM_HEAD)
+      return;
+    kind = kind == ITEM_BODY ? ITEM_KID_BODY : ITEM_KID_HEAD;
+    if (c.npc_armor && !items.pool[kind].empty()) {
+      p = items.pick(kind, kid_armo);
+      n_kids++;
+    }
   };
 
   for (Ptr npc : f.of[T_NPC]) {
-    if (is_player(npc))
+    int child = is_child(npc);
+    if (is_player(npc) || child < 0 || (c.safe_story && in_story(npc)))
       continue;
-    Ptr race = at<Ptr>(npc, NPC_RACE);
-    bool child = !readable(race, RACE_FLAGS + 4) || (at<uint32_t>(race, RACE_FLAGS) & RACE_CHILD);
     each(npc, ACTOR_ITEMS, [&](void *&e) {
       Ptr &p = ((ItemCount*)e)->form;
       if (!f.known.count(p))
         return;
-      visit(p);
-      if (!child && !(c.safe_story && in_story(npc))) // adult clothes don't fit
+      if (child)
+        swap_kid(p);
+      else
         swap_gear(p);
     });
   }
-  if (entry >= 0)
-    for (size_t i = 0 ; i < todo.size() ; i++) // grows
-      each(todo[i], LIST_ENTRIES, [&](void *&e) { visit(at<Ptr>(e, entry)); });
 
   for (int type : { T_CONT, T_CREA })
     for (Ptr owner : f.of[type])
@@ -310,18 +354,24 @@ inline void shuffle_items(Forms &f, const Config &c, uint64_t seed) {
     log("SKIPPED leveled lists (part of loot and npc gear): unknown layout");
   else
     for (Ptr list : f.of[T_LVLI]) {
-      bool gear = gear_lists.count(list) != 0;
+      // leveled lists that people get their inventory from count as gear
+      bool adult = has[0].count(list) != 0, child = has[1].count(list) != 0;
       each(list, LIST_ENTRIES, [&](void *&e) {
         Ptr &p = at<Ptr>(e, entry);
         if (!f.known.count(p))
           return;
-        if (gear)
+        int kind = Items::gear_kind(p);
+        if (child && (kind == ITEM_BODY || kind == ITEM_HEAD)) {
+          if (!adult) // if it's for both, nothing else fits both
+            swap_kid(p);
+        } else if (adult || child)
           swap_gear(p);
         else
           swap_loot(p);
       });
     }
-  log("loot: %d, npc_weapons: %d, npc_armor: %d", n_loot, n_weap, n_armo);
+  log("loot: %d, npc_weapons: %d, npc_armor: %d, children: %d (%u outfits, %u hats)", n_loot, n_weap,
+      n_armo, n_kids, items.pool[ITEM_KID_BODY].size(), items.pool[ITEM_KID_HEAD].size());
 }
 
 // ---- enemies ----

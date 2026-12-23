@@ -116,7 +116,7 @@ struct Config {
     enabled           = ini.flag("enabled", 1);
     doors             = ini.flag("doors", 1);
     safe_story        = ini.flag("safe_story", 0);
-    skip_intro        = (int)ini.num("skip_intro", 0, 0, 2);
+    skip_intro        = (int)ini.num("skip_intro", 0, 0, 3);
     dump_scenes       = ini.flag("dump_scenes", 0);
     text_names        = ini.flag("text_names", 1);
     text_dialogue     = ini.flag("text_dialogue", 1);

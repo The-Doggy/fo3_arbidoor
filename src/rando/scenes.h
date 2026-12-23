@@ -50,7 +50,7 @@ struct {
   uint32_t (*clock)() = [] { return (uint32_t)GetTickCount(); }; // so tests can be quick
 } scene;
 
-// skip 1: birth. 2: everything until you wake up in 'escape!'
+// skip 1: birth. 2: everything until you wake up in 'escape!'. 3: until the party
 // goes through the same steps as playing it, so the game sets up everything
 inline void skip_scenes(int skip) {
   static const struct { uint32_t quest; int from, to; } steps[] = {
@@ -64,7 +64,7 @@ inline void skip_scenes(int skip) {
     return;
   for (auto &s : steps)
     if (scene.quest == s.quest && scene.stage >= s.from && scene.stage < s.to
-        && (skip >= 2 || s.quest == Q_BIRTH)) {
+        && (skip == 2 || s.quest == Q_BIRTH || (skip == 3 && s.quest == Q_BABY))) {
       set_stage(s.quest, s.to, "skip_intro");
       return;
     }

@@ -19,6 +19,7 @@ struct {
   bool active = false;    // right game version and enabled
   bool applied = false;   // forms are done
   uint32_t stage_next = 0;
+  std::set<uint32_t> kid_clothes;
   uint32_t frame_next = 0, forms_seen = 0, ticks = 0;
   const FOSESerializationInterface *save = 0;
 } st;
@@ -54,7 +55,7 @@ inline void apply_forms() {
   const Config &c = st.cfg;
   // items need the names, so names go last
   if (c.loot || c.npc_weapons || c.npc_armor)
-    shuffle_items(f, c, st.seed);
+    shuffle_items(f, c, st.seed, st.kid_clothes);
   if (c.enemy_types)
     shuffle_enemies(f, st.seed);
   if (c.npc_size || c.creature_size || c.npc_special || c.npc_skills)
@@ -169,6 +170,12 @@ inline bool start(const FOSEInterface *fose, int version) {
   st.active = true;
   if (st.cfg.dump_scenes)
     dump_scenes("Data\\Fallout3.esm");
+  if (st.cfg.npc_armor || st.cfg.loot) {
+    PlainFile esm("Data\\Fallout3.esm");
+    if (esm.h != INVALID_HANDLE_VALUE)
+      st.kid_clothes = child_clothes(esm);
+    log("clothes for children: %u", st.kid_clothes.size());
+  }
   install_file_hooks(st.cfg, st.seed);
   st.stage_next = hook_call(addr.stage_call, addr.stage_fn, (uint32_t)stage_hook, "logging quest stages");
   st.frame_next = hook_call(addr.frame_call, addr.frame_fn, (uint32_t)frame_hook, "gravity, player stats and new games");

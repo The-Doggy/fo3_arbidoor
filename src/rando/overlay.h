@@ -115,6 +115,14 @@ inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector
   return true;
 }
 
+// "sound/voice/fallout3.esm/maleuniquebutchkid" -> "male kid"
+inline std::string voice_kind(const std::string &folder) {
+  std::string v = folder.substr(folder.rfind('\\') + 1);
+  bool kid = v.find("child") != std::string::npos || v.find("kid") != std::string::npos;
+  return std::string(v.find("female") != std::string::npos ? "female" : v.find("male") != std::string::npos ? "male" : "other")
+         + (kid ? " kid" : "");
+}
+
 // shuffles the sounds under 'prefix'. an .ogg takes its .lip (mouth movement)
 // along. returns how many sounds got moved.
 //
@@ -175,21 +183,78 @@ inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_fold
     }
     groups.swap(pieces);
   }
+  auto put = [&](uint32_t at, uint32_t from) {
+    if (!src.read(files[from].rec, rec, 8))
+      return;
+    out.add(files[at].rec, rec, 8);
+    moved++;
+    if (same_length) { // the log can't tell which one it was if a line is used twice
+      std::string &s = out.sounds[rd32(rec + 4)], other = s.find(" <- ") == std::string::npos ? "" : s.substr(0, s.find(" <- ")) + " or ";
+      s = other + folders[files[at].folder] + "\\" + files[at].name + " <- "
+          + folders[files[from].folder] + "\\" + files[from].name + " (" + std::to_string(rd32(rec) & 0x3FFFFFFF) + " bytes)";
+    }
+    int from_lip = lip_of(from), at_lip = lip_of(at);
+    if (from_lip >= 0 && at_lip >= 0 && src.read(files[from_lip].rec, rec, 8))
+      out.add(files[at_lip].rec, rec, 8);
+  };
+  std::vector<uint32_t> stuck; // got themselves
   for (auto &g : groups) {
     std::vector<uint32_t> to = g.second;
     rng.shuffle(to);
-    for (size_t i = 0 ; i < to.size() ; i++) {
-      if (g.second[i] == to[i] || !src.read(files[to[i]].rec, rec, 8))
+    for (size_t i = 0 ; i < to.size() ; i++)
+      if (g.second[i] != to[i])
+        put(g.second[i], to[i]);
+      else
+        stuck.push_back(to[i]);
+  }
+  if (!same_length)
+    return moved;
+
+  // people with few lines often have none that's as long as another. these play
+  // a line that's also used elsewhere: their own, else one of a similar voice,
+  // else anyone's
+  std::map<std::string, std::vector<std::pair<uint32_t, uint32_t> > > choice; // sorted {size, file}
+  auto pools = [&](uint32_t i) {
+    const std::string &dir = folders[files[i].folder];
+    std::string type = files[i].name.substr(files[i].name.rfind('.')) + (lip_of(i) >= 0 ? "+lip " : " ");
+    std::vector<std::string> v;
+    if (same_folder)
+      v = { type + dir, type + voice_kind(dir) };
+    v.push_back(type);
+    return v;
+  };
+  for (auto &f : found)
+    if (src.read(files[f.second].rec, rec, 4))
+      for (const std::string &p : pools(f.second))
+        choice[p].push_back({ rd32(rec) & 0x3FFFFFFF, f.second });
+  for (auto &p : choice)
+    std::sort(p.second.begin(), p.second.end());
+  for (uint32_t i : stuck) {
+    if (!src.read(files[i].rec, rec, 4))
+      continue;
+    uint32_t size = rd32(rec) & 0x3FFFFFFF;
+    std::pair<uint32_t, uint32_t> me(size, i);
+    bool done = false;
+    std::vector<std::string> names = pools(i);
+    for (const std::string &p : names) {
+      auto &v = choice[p];
+      size_t self = std::lower_bound(v.begin(), v.end(), me) - v.begin(),
+             lo = std::lower_bound(v.begin(), v.end(), std::make_pair(size - size / 5, 0u)) - v.begin(),
+             hi = std::upper_bound(v.begin(), v.end(), std::make_pair(size + size / 4, 0xFFFFFFFFu)) - v.begin();
+      if (hi - lo < 2)
         continue;
-      out.add(files[g.second[i]].rec, rec, 8);
-      moved++;
-      if (same_length)
-        out.sounds[rd32(rec + 4)] = folders[files[g.second[i]].folder] + "\\" + files[g.second[i]].name
-                                    + " <- " + folders[files[to[i]].folder] + "\\" + files[to[i]].name
-                                    + " (" + std::to_string(rd32(rec) & 0x3FFFFFFF) + " bytes)";
-      int from_lip = lip_of(to[i]), at_lip = lip_of(g.second[i]);
-      if (from_lip >= 0 && at_lip >= 0 && src.read(files[from_lip].rec, rec, 8))
-        out.add(files[at_lip].rec, rec, 8);
+      size_t n = lo + rng.below((uint32_t)(hi - lo - 1)); // all but itself
+      put(i, v[n >= self ? n + 1 : n].second);
+      done = true;
+      break;
+    }
+    if (!done) { // the longest ones: take the next shorter
+      auto &v = choice[names.back()];
+      size_t self = std::lower_bound(v.begin(), v.end(), me) - v.begin();
+      if (self > 0)
+        put(i, v[self - 1].second);
+      else if (v.size() > 1 && v[1].first / 2 <= size)
+        put(i, v[1].second);
     }
   }
   return moved;

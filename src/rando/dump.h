@@ -161,20 +161,53 @@ struct SceneDump {
   }
 };
 
-// run this before the file hooks are in, so it sees the real files
-inline void dump_scenes(const char *esm) {
-  struct File : Source {
-    HANDLE h;
-    File(const char *path) { h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0); }
-    ~File() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
-    uint32_t size() { return GetFileSize(h, 0); }
-    bool read(uint32_t off, void *buf, uint32_t len) {
-      LARGE_INTEGER to;
-      DWORD n = 0;
-      to.QuadPart = off;
-      return SetFilePointerEx(h, to, 0, FILE_BEGIN) && ReadFile(h, buf, len, &n, 0) && n == len;
+// use this before the file hooks are in, so it sees the real files
+struct PlainFile : Source {
+  HANDLE h;
+  PlainFile(const char *path) { h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0); }
+  ~PlainFile() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+  uint32_t size() { return GetFileSize(h, 0); }
+  bool read(uint32_t off, void *buf, uint32_t len) {
+    LARGE_INTEGER to;
+    DWORD n = 0;
+    to.QuadPart = off;
+    return SetFilePointerEx(h, to, 0, FILE_BEGIN) && ReadFile(h, buf, len, &n, 0) && n == len;
+  }
+};
+
+// clothes for children: the game's own (editor) names for them start with KID,
+// nothing else tells. only the .esm has those names, the running game doesn't
+inline std::set<uint32_t> child_clothes(Source &src) {
+  std::set<uint32_t> ids;
+  char h[24];
+  if (!src.read(0, h, 24) || memcmp(h, "TES4", 4))
+    return ids;
+  uint64_t pos = 24ull + rd32(h + 4), end = src.size();
+  while (pos + 24 <= end && src.read((uint32_t)pos, h, 24) && !memcmp(h, "GRUP", 4)) {
+    uint32_t size = rd32(h + 4);
+    if (size < 24 || size > end - pos)
+      break;
+    if (!memcmp(h + 8, "ARMO", 4)) {
+      std::vector<char> b(size);
+      if (!src.read((uint32_t)pos, b.data(), size))
+        break;
+      for (uint32_t at = 24 ; at + 24 <= size ; ) {
+        uint32_t len = rd32(&b[at + 4]);
+        if (len > size - at - 24)
+          break;
+        if (!(rd32(&b[at + 8]) & 0x00040000) // compressed
+            && lower(SceneDump::find(sub_records(&b[at + 24], len), "EDID")).compare(0, 3, "kid") == 0)
+          ids.insert(rd32(&b[at + 12]));
+        at += 24 + len;
+      }
     }
-  } src(esm);
+    pos += size;
+  }
+  return ids;
+}
+
+inline void dump_scenes(const char *esm) {
+  PlainFile src(esm);
   SceneDump d;
   if (src.h == INVALID_HANDLE_VALUE || !d.read(src)) {
     log("SKIPPED dump_scenes: can't read %s", esm);

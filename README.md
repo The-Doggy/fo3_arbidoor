@@ -8,14 +8,14 @@ the rest of the game too. Each part has its own toggle in
 | Toggle | What it does |
 |---|---|
 | `safe_story` | for when a scripted scene gets stuck (off by default): dad and other people the story needs keep their size, stats and gear, and gravity is normal until you leave Vault 101 |
-| `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!` (off by default) |
+| `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!`, 3 goes to the birthday party (off by default) |
 | `dump_scenes` | writes the scripts of the childhood scenes to `arbidoor_scenes.txt`, for hunting bugs (off by default) |
 | `doors` | where doors lead, see [Doors](#doors) |
 | `text_names` | names of people, items, places and quests |
 | `text_dialogue` | subtitles and your answers |
 | `text_documents`, `text_quests`, `text_descriptions` | notes, books, terminals; objectives; perks, messages, loading screens |
 | `text_menus` | buttons and menus (off by default) |
-| `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice |
+| `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice, unless they have no other line of that length |
 | `sound_effects` | all other sounds (off by default) |
 | `gravity` | different in every interior and world map |
 | `weather` | sky, light, fog and rain of all weathers |
@@ -24,7 +24,7 @@ the rest of the game too. Each part has its own toggle in
 | `npc_special`, `npc_skills` | everybody else's |
 | `npc_size`, `creature_size` | people the story needs only change a little, or they get stuck in doors |
 | `enemy_types` | who is in the game's spawn lists |
-| `npc_weapons`, `npc_armor` | what people carry and wear |
+| `npc_weapons`, `npc_armor` | what people carry and wear. Children only get other children's clothes |
 | `loot` | containers, shops, drops. Quest items stay put |
 
 Sizes, gravity and jump height have `_min` and `_max` multipliers.

@@ -171,7 +171,8 @@ void check_voices(const std::string &before, const std::string &after, bool same
     } else if (ext == ".wav")
       fx_moved += i.first != i.second;
   }
-  CHECK(a == b);
+  for (auto &s : b) // only real recordings
+    CHECK(a.count(s));
   CHECK(moved > 100);
   CHECK(same_folder ? crossed == 0 : crossed > 40);
   CHECK(fx ? fx_moved > 20 : fx_moved == 0);
@@ -226,6 +227,44 @@ void check_texts(const std::string &before, const std::string &after) {
   CHECK(masked_a == masked_b); // nothing else changed
 }
 
+void test_few_lines() { // people who have no other line of the same length
+  Folders f = { { "sound\\voice\\x\\maleuniquebutchkid", {} }, { "sound\\voice\\x\\malechild01", {} },
+                { "sound\\voice\\x\\maleadult01", {} }, { "sound\\voice\\x\\robot", {} } };
+  auto line = [&](int who, std::string n, int len) {
+    f[who].second.push_back(n + std::string(len - n.size(), 'y') + ".ogg");
+    f[who].second.push_back(n + std::string(len - n.size(), 'y') + ".lip");
+  };
+  line(0, "sweetroll", 60);
+  line(0, "bully", 140);
+  line(3, "beep", 60);
+  line(3, "looooong", 230);
+  for (int i = 0 ; i < 40 ; i++) {
+    line(1, "k" + std::to_string(i), 50 + i * 3);
+    line(2, "a" + std::to_string(i), 50 + i * 3);
+  }
+  for (int same = 0 ; same < 2 ; same++)
+    for (int seed = 0 ; seed < 50 ; seed++) {
+      MemSource src;
+      src.s = make_bsa(f);
+      Overlay o;
+      CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, Rng(seed, "v"), o) == 84); // all of them
+      o.finish();
+      std::string after = src.s;
+      o.apply(0, &after[0], after.size());
+      auto now = play_all(after);
+      for (auto &i : now) {
+        CHECK(i.first != i.second);
+        CHECK(i.second.size() * 10 <= i.first.size() * 13);
+        if (i.first.find(".ogg") != std::string::npos)
+          CHECK(now[i.first.substr(0, i.first.size() - 3) + "lip"] == i.second.substr(0, i.second.size() - 3) + "lip");
+        if (same && i.first.find("butchkid") != std::string::npos)
+          CHECK(i.second.find("malechild01") != std::string::npos);
+        if (same && i.first.find("adult") != std::string::npos)
+          CHECK(i.second.find("adult") != std::string::npos);
+      }
+    }
+}
+
 void test_files() {
   std::string bsa = make_bsa(voice_folders()), esm = make_esm();
   CreateDirectoryA("Data", 0);
@@ -264,7 +303,9 @@ void test_files() {
     auto now = play_all(after);
     for (auto &i : now)
       if (i.first.find(".ogg") != std::string::npos) {
-        CHECK(i.second.size() * 4 <= i.first.size() * 5 && i.first.size() * 4 <= i.second.size() * 5);
+        bool ends = i.first.size() < 50 || i.first.size() > 980; // nothing near them
+        CHECK(i.first != i.second && i.second.size() <= i.first.size() * 2);
+        CHECK(ends || (i.second.size() * 4 <= i.first.size() * 5 && i.first.size() * 4 <= i.second.size() * 5));
         std::string a = i.first.substr(0, i.first.size() - 3) + "lip", b = i.second.substr(0, i.second.size() - 3) + "lip";
         CHECK(now.count(a) == now.count(b));
         CHECK(!now.count(a) || now[a] == b);
@@ -316,6 +357,20 @@ void test_dump() {
   src.s.resize(src.s.size() - 5);
   SceneDump bad;
   CHECK(!bad.read(src));
+}
+
+void test_child_clothes() {
+  auto rid = [](std::string r, uint32_t id) { return r.replace(12, 4, u32(id)); };
+  MemSource src;
+  src.s = rec("TES4", sub("HEDR", "123456789012")) + group("WEAP", rid(rec("WEAP", sub("EDID", zs("KIDGun"))), 1))
+          + group("ARMO", rid(rec("ARMO", sub("EDID", zs("KIDSuit"))), 2) + rid(rec("ARMO", sub("EDID", zs("Suit"))), 3)
+                          + rid(rec("ARMO", sub("EDID", zs("kidHat")) + sub("FULL", zs("Hat"))), 4))
+          + group("BOOK", "");
+  CHECK((child_clothes(src) == std::set<uint32_t>{ 2, 4 }));
+  src.s.resize(src.s.size() / 2); // broken files don't matter
+  child_clothes(src);
+  src.s = "x";
+  CHECK(child_clothes(src).empty());
 }
 
 // ---- fake game ----
@@ -375,6 +430,8 @@ struct Scene {
   World w;
   std::vector<Ptr> npcs, conts, lists, creas, lvlc, lvln, weathers;
   Ptr player, caps, quest_gun, scripted, laser, child, dad, dog, gear_list;
+  std::vector<Ptr> kids;
+  Ptr kid_list, both_list, unworn;
   Setting jump = { 0, {}, "fJumpHeightMin" };
 
   Scene() {
@@ -442,6 +499,27 @@ struct Scene {
     child = w.add(T_NPC, "Kid");
     at<void*>(child, NPC_RACE) = kid_race;
     w.item(child, ACTOR_ITEMS, suits[0]);
+    kid_list = w.add(T_LVLI); // only children use it
+    both_list = w.add(T_LVLI);
+    w.entry(both_list, suits[2]);
+    w.item(npcs[20], ACTOR_ITEMS, both_list);
+    for (int i = 0 ; i < 10 ; i++) {
+      std::string n = std::to_string(i);
+      Ptr k = w.add(T_NPC, ("Child " + n).c_str()), suit = w.add(T_ARMO, ("Kidsuit " + n).c_str()),
+          hat = w.add(T_ARMO, ("Kidhat " + n).c_str());
+      at<uint32_t>(suit, ARMO_SLOTS) = 0x4;
+      at<uint32_t>(hat, ARMO_SLOTS) = 0x400;
+      at<void*>(k, NPC_RACE) = kid_race;
+      w.item(k, ACTOR_ITEMS, suit);
+      w.item(k, ACTOR_ITEMS, i ? hat : hats[0]); // a hat for all ages
+      w.item(k, ACTOR_ITEMS, guns[i]);
+      w.item(k, ACTOR_ITEMS, kid_list);
+      w.item(k, ACTOR_ITEMS, both_list);
+      w.entry(kid_list, suit);
+      kids.push_back(k);
+      if (!i)
+        unworn = hat;
+    }
     dog = w.add(T_CREA, "Dogmeat");
     at<uint32_t>(dog, script_at(T_CREA)) = 1;
     for (int i = 0 ; i < 10 ; i++) {
@@ -496,6 +574,8 @@ std::string describe(Scene &s) {
 }
 
 std::string randomize(Scene &s, const char *ini_text, const char *seed) {
+  s.w.publish(); // there may be newer scenes
+  st.kid_clothes = { id_of(s.unworn) };
   Ini ini;
   ini.parse(ini_text);
   st.cfg.read(ini);
@@ -539,7 +619,7 @@ void test_forms() {
   CHECK(std::string(name_of(forms_in(s.dad, ACTOR_ITEMS)[0])->data) == "Suit 1");
   for (Ptr n : s.npcs) {
     auto v = forms_in(n, ACTOR_ITEMS);
-    CHECK(v.size() == 5);
+    CHECK(v.size() == (n == s.npcs[20] ? 6 : 5));
     CHECK(Items::gear_kind(v[0]) == ITEM_WEAPON && Items::gear_kind(v[1]) == ITEM_BODY && Items::gear_kind(v[2]) == ITEM_HEAD);
     CHECK(v[4] == s.gear_list);
     float h = at<float>(n, NPC_HEIGHT);
@@ -564,7 +644,22 @@ void test_forms() {
   CHECK(changed > 10); // guns became other things
   for (Ptr c : s.creas)
     CHECK(forms_in(c, ACTOR_ITEMS)[0] == s.laser);
-  CHECK(std::string(name_of(forms_in(s.child, ACTOR_ITEMS)[0])->data) == "Suit 0");
+  auto name = [](Ptr p) { return std::string(name_of(p)->data); };
+  int other = 0;
+  for (size_t i = 0 ; i < s.kids.size() ; i++) { // children only wear what children wear
+    auto v = forms_in(s.kids[i], ACTOR_ITEMS);
+    CHECK(name(v[0]).find("Kidsuit") == 0);
+    CHECK(name(v[1]).find("Kidhat") == 0 || name(v[1]) == "Hat 0");
+    CHECK(type_of(v[2]) == T_WEAP && v[3] == s.kid_list && v[4] == s.both_list);
+    other += name(v[0]) != "Kidsuit " + std::to_string(i);
+  }
+  CHECK(other > 4);
+  for (Ptr p : forms_in(s.kid_list, LIST_ENTRIES, true))
+    CHECK(name(p).find("Kidsuit") == 0);
+  CHECK(name(forms_in(s.both_list, LIST_ENTRIES, true)[0]) == "Suit 2");
+  for (Ptr n : s.npcs) // and adults don't
+    for (Ptr p : forms_in(n, ACTOR_ITEMS))
+      CHECK(!name_of(p) || type_of(p) != T_ARMO || name(p).find("Kid") == std::string::npos);
   for (Ptr g : forms_in(s.gear_list, LIST_ENTRIES, true))
     CHECK(Items::gear_kind(g) == ITEM_WEAPON);
   for (size_t i = 0 ; i < s.lvlc.size() ; i++) {
@@ -589,9 +684,10 @@ void test_forms() {
   for (Ptr p : n.npcs) names.insert(name_of(p)->data);
   for (Ptr p : n.creas) names.insert(name_of(p)->data);
   names.insert(name_of(n.child)->data);
+  for (Ptr p : n.kids) names.insert(name_of(p)->data);
   names.insert(name_of(n.dad)->data);
   names.insert(name_of(n.dog)->data);
-  CHECK(names.size() == 63 && !names.count("Dog"));
+  CHECK(names.size() == 73 && !names.count("Dog"));
 
   // without safe_story everyone changes
   Scene all;
@@ -816,6 +912,14 @@ void test_scenes() {
   CHECK(stages.size() == 5);
 
   stages.clear();
+  for (uint32_t q : { Q_BABY, Q_PARTY, Q_GOAT })
+    stage(q) = 0;
+  stage(Q_BIRTH) = 10;
+  play(3, 60); // to the party and no further
+  want = { { Q_BIRTH, 100 }, { Q_BABY, 100 } };
+  CHECK(stages == want && stage(Q_PARTY) == 5);
+
+  stages.clear();
   stage(Q_BABY) = 10; // waits for you, not for dad
   play(0, 300);
   CHECK(stages.empty());
@@ -841,7 +945,9 @@ void test_scenes() {
 int main() {
   test_core();
   test_files();
+  test_few_lines();
   test_dump();
+  test_child_clothes();
   test_forms();
   test_running();
   test_scenes();
