@@ -27,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 17
+#define ARBVERSION 18
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage

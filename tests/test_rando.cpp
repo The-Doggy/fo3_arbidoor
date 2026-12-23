@@ -761,6 +761,7 @@ void test_scenes() {
   scene.clock = [] { return fake_now; };
   addr.stage_fn = (uint32_t)fake_stage;
   addr.set_pos = (uint32_t)fake_pos;
+  addr.open_state = 0x10; // not in this exe, so it is not called
   World w;
   vault = &w;
   for (uint32_t q : { Q_BIRTH, Q_BABY, Q_PARTY, Q_GOAT })
@@ -791,13 +792,18 @@ void test_scenes() {
   play(0, 300);
   CHECK(stages.empty());
   stage(Q_BABY) = 14;
-  play(0, 15); // still fine
-  CHECK(at<float>(dad, REF_POS) == 0);
-  play(0, 10);
+  for (int i = 1 ; i <= 10 ; i++) { // still walking
+    at<float>(dad, REF_POS) = i * 20;
+    play(0, 1);
+  }
+  CHECK(at<float>(dad, REF_POS) == 200);
+  play(0, 2); // a short break is fine
+  CHECK(at<float>(dad, REF_POS) == 200 && stages.empty());
+  play(0, 4);
   CHECK(at<float>(dad, REF_POS) == 0x000457C2 && stages.empty());
   play(0, 10); // and if that didn't help either
   CHECK(stages.size() == 1 && stages[0].second == 16);
-  play(0, 40);
+  play(0, 5); // close to the next marker: takes his time to talk
   CHECK(at<float>(dad, REF_POS) == 0x000457C2 && stages.size() == 1);
   stage(Q_BABY) = 20; // he made it
   play(0, 100);

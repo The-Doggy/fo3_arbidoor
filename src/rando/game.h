@@ -23,7 +23,8 @@ struct {
            frame_fn   = 0x006EDBE0,
            stage_call = 0x00524FE3, // the SetStage command: call TESQuest::SetStage(stage)
            stage_fn   = 0x0055C9C0,
-           set_pos    = 0x00522910; // SetPos command: (ref, 'X' to 'Z', value)
+           set_pos    = 0x00522910, // SetPos command: (ref, 'X' to 'Z', value)
+           open_state = 0x0044DF30; // what GetOpenState calls: (ref)
 } addr;
 
 enum FormType {
