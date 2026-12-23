@@ -20,6 +20,7 @@
 namespace rando {
 
 struct Overlay {
+  std::map<uint32_t, std::string> sounds; // where a moved voice line's data is > what plays it
   struct Patch { uint32_t off, len, data; };
   std::vector<Patch> patches; // sorted by off, never overlapping
   std::string data;
@@ -115,8 +116,13 @@ inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector
 }
 
 // shuffles the sounds under 'prefix'. an .ogg takes its .lip (mouth movement)
-// along. returns how many sounds got moved
-inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_folder, Rng rng, Overlay &out) {
+// along. returns how many sounds got moved.
+//
+// scripted scenes wait for a line to end before they go on. so voice lines
+// ('same_length') only swap with lines of about the same size, and only with
+// ones that also do or don't have a .lip. otherwise dad may get a 5 minute
+// radio show and the scene looks stuck
+inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_folder, bool same_length, Rng rng, Overlay &out) {
   std::vector<std::string> folders;
   std::vector<BsaFile> files;
   if (!read_bsa(src, folders, files))
@@ -124,6 +130,7 @@ inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_fold
 
   std::map<std::pair<uint32_t, std::string>, uint32_t> lips; // folder + name w/o ext
   std::map<std::string, std::vector<uint32_t> > groups; // sounds allowed to swap
+  std::vector<std::pair<std::string, uint32_t> > found;
   for (uint32_t i = 0 ; i < files.size() ; i++) {
     const BsaFile &f = files[i];
     size_t dot = f.name.rfind('.');
@@ -133,15 +140,37 @@ inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_fold
     if (ext == ".lip")
       lips[{ f.folder, f.name.substr(0, dot) }] = i;
     else if (ext == ".ogg" || ext == ".wav" || ext == ".mp3")
-      groups[same_folder ? ext + folders[f.folder] : ext].push_back(i);
+      found.push_back({ same_folder ? ext + folders[f.folder] : ext, i });
   }
 
   auto lip_of = [&](uint32_t i) {
     auto it = lips.find({ files[i].folder, files[i].name.substr(0, files[i].name.rfind('.')) });
     return it == lips.end() ? -1 : (int)it->second;
   };
+  for (auto &f : found)
+    groups[same_length && lip_of(f.second) >= 0 ? f.first + "+lip" : f.first].push_back(f.second);
+
   int moved = 0;
   char rec[8];
+  if (same_length) { // cut groups into pieces where the longest is < 1.25x the shortest
+    std::map<std::string, std::vector<uint32_t> > pieces;
+    for (auto &g : groups) {
+      std::vector<std::pair<uint32_t, uint32_t> > by_size;
+      for (uint32_t i : g.second)
+        if (src.read(files[i].rec, rec, 4))
+          by_size.push_back({ rd32(rec) & 0x3FFFFFFF, i });
+      std::sort(by_size.begin(), by_size.end());
+      uint32_t start = 0, n = 0;
+      for (auto &s : by_size) {
+        if (n == 0 || s.first > start + start / 4) {
+          start = s.first;
+          n++;
+        }
+        pieces[g.first + " " + std::to_string(n)].push_back(s.second);
+      }
+    }
+    groups.swap(pieces);
+  }
   for (auto &g : groups) {
     std::vector<uint32_t> to = g.second;
     rng.shuffle(to);
@@ -150,6 +179,10 @@ inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_fold
         continue;
       out.add(files[g.second[i]].rec, rec, 8);
       moved++;
+      if (same_length)
+        out.sounds[rd32(rec + 4)] = folders[files[g.second[i]].folder] + "\\" + files[g.second[i]].name
+                                    + " <- " + folders[files[to[i]].folder] + "\\" + files[to[i]].name
+                                    + " (" + std::to_string(rd32(rec) & 0x3FFFFFFF) + " bytes)";
       int from_lip = lip_of(to[i]), at_lip = lip_of(g.second[i]);
       if (from_lip >= 0 && at_lip >= 0 && src.read(files[from_lip].rec, rec, 8))
         out.add(files[at_lip].rec, rec, 8);

@@ -57,9 +57,9 @@ inline Overlay *build_overlay(const std::string &path) {
   // the file name is in the stream name, so a new dlc doesn't change the others
   if (bsa) {
     if (c.voice_lines)
-      voices = shuffle_sounds(src, "sound\\voice\\", c.voice_keep_speaker, Rng(fh.seed, ("voice" + name).c_str()), *o);
+      voices = shuffle_sounds(src, "sound\\voice\\", c.voice_keep_speaker, true, Rng(fh.seed, ("voice" + name).c_str()), *o);
     if (c.sound_effects)
-      sounds = shuffle_sounds(src, "sound\\fx\\", false, Rng(fh.seed, ("fx" + name).c_str()), *o);
+      sounds = shuffle_sounds(src, "sound\\fx\\", false, false, Rng(fh.seed, ("fx" + name).c_str()), *o);
   } else {
     TextSpots spots;
     const int on[TEXT_KINDS] = { c.text_dialogue, c.text_dialogue, c.text_documents, c.text_quests, c.text_descriptions };
@@ -128,6 +128,12 @@ BOOL WINAPI my_ReadFile(HANDLE h, LPVOID buf, DWORD len, LPDWORD got, LPOVERLAPP
     pos.HighPart = ov->OffsetHigh;
   } else if (!SetFilePointerEx(h, zero, &pos, FILE_CURRENT))
     return fh.read(h, buf, len, got, ov);
+
+  if (fh.cfg.log_voices && !o->sounds.empty() && !pos.HighPart) {
+    auto s = o->sounds.find(pos.LowPart);
+    if (s != o->sounds.end())
+      log("voice: %s", s->second.c_str());
+  }
 
   DWORD n = 0;
   BOOL ok = fh.read(h, buf, len, &n, ov);

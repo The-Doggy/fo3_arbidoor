@@ -239,11 +239,36 @@ void test_files() {
     MemSource src;
     src.s = bsa;
     Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", same, Rng(1, "v"), o) > 100);
+    CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, Rng(1, "v"), o) > 100);
     o.finish();
     std::string after = bsa;
     o.apply(0, &after[0], after.size());
     check_voices(bsa, after, same, false);
+  }
+
+  { // a long line must not land in a short one's place
+    Folders f(1, { "sound\\voice\\a", {} });
+    for (int i = 0 ; i < 200 ; i++) {
+      std::string n = "x" + std::to_string(i) + std::string(i * 5, 'y'); // content is the path
+      f[0].second.push_back(n + ".ogg");
+      if (i % 2)
+        f[0].second.push_back(n + ".lip");
+    }
+    MemSource src;
+    src.s = make_bsa(f);
+    Overlay o;
+    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, Rng(1, "v"), o) > 120);
+    o.finish();
+    std::string after = src.s;
+    o.apply(0, &after[0], after.size());
+    auto now = play_all(after);
+    for (auto &i : now)
+      if (i.first.find(".ogg") != std::string::npos) {
+        CHECK(i.second.size() * 4 <= i.first.size() * 5 && i.first.size() * 4 <= i.second.size() * 5);
+        std::string a = i.first.substr(0, i.first.size() - 3) + "lip", b = i.second.substr(0, i.second.size() - 3) + "lip";
+        CHECK(now.count(a) == now.count(b));
+        CHECK(!now.count(a) || now[a] == b);
+      }
   }
 
   Ini ini;
@@ -267,6 +292,7 @@ void test_files() {
   CHECK(game_read("Data\\other.txt", 4096) == esm); // reused handles don't leak changes
   CHECK(read_file("Data\\other.txt") == esm);
   CHECK(fh.open.empty());
+  CHECK(read_file(ARB_LOG).find("voice: sound\\voice\\") != std::string::npos);
 }
 
 // ---- fake game ----
@@ -365,6 +391,8 @@ struct Scene {
       Ptr n = w.add(T_NPC, ("Person " + std::to_string(i)).c_str());
       at<void*>(n, NPC_RACE) = race;
       at<float>(n, NPC_HEIGHT) = 1;
+      at<uint32_t>(n, ACTOR_FLAGS) = i < 10 ? ACTOR_ESSENTIAL : 0;
+      at<uint32_t>(n, script_at(T_NPC)) = i >= 10 && i < 13;
       w.item(n, ACTOR_ITEMS, guns[i]);
       w.item(n, ACTOR_ITEMS, suits[i]);
       w.item(n, ACTOR_ITEMS, hats[i]);
@@ -487,6 +515,7 @@ void test_forms() {
     CHECK(v[4] == s.gear_list);
     float h = at<float>(n, NPC_HEIGHT);
     CHECK(h >= 0.6f && h <= 1.5f);
+    CHECK(!((at<uint32_t>(n, ACTOR_FLAGS) & ACTOR_ESSENTIAL) || has_script(n)) || (h >= 0.85f && h <= 1.1f));
     for (int i = 0 ; i < 7 ; i++)
       CHECK(at<uint8_t>(n, ACTOR_SPECIAL + i) >= 1 && at<uint8_t>(n, ACTOR_SPECIAL + i) <= 10);
   }

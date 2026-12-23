@@ -352,8 +352,14 @@ inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
     if (is_player(p))
       continue;
     float &h = at<float>(p, NPC_HEIGHT);
-    if (c.npc_size && h > 0.05f && h < 10)
-      h *= size.real(c.npc_size_r.lo, c.npc_size_r.hi);
+    if (c.npc_size && h > 0.05f && h < 10) {
+      float mult = size.real(c.npc_size_r.lo, c.npc_size_r.hi);
+      // people the story needs have to fit through doors to get where scripts
+      // send them, so they stay close to normal
+      if ((at<uint32_t>(p, ACTOR_FLAGS) & ACTOR_ESSENTIAL) || has_script(p))
+        mult = std::min(std::max(mult, 0.85f), 1.1f);
+      h *= mult;
+    }
     if (c.npc_special)
       for (int i = 0 ; i < SPECIAL_COUNT ; i++)
         at<uint8_t>(p, ACTOR_SPECIAL + i) = special.between(1, 10);

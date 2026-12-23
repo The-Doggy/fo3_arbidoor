@@ -105,6 +105,7 @@ inline uint32_t script_at(int type) {
 
 enum {
   // TESNPC / TESCreature (both start as TESActorBase)
+  ACTOR_FLAGS = 0x34, ACTOR_ESSENTIAL = 0x2,
   ACTOR_ITEMS = 0x68, ACTOR_SPECIAL = 0xBC,
   NPC_RACE = 0x110, NPC_SKILLS = 0x114, NPC_HEIGHT = 0x1D4,
   CREA_SCALE = 0x13C,

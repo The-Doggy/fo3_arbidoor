@@ -102,7 +102,7 @@ struct Config {
   // text
   int text_names, text_dialogue, text_documents, text_quests, text_descriptions, text_menus;
   // sound
-  int voice_lines, voice_keep_speaker, sound_effects;
+  int voice_lines, voice_keep_speaker, sound_effects, log_voices;
   // world
   int gravity, weather, jump_height;
   // actors
@@ -123,6 +123,7 @@ struct Config {
     text_menus        = ini.flag("text_menus", 0);
     voice_lines       = ini.flag("voice_lines", 1);
     voice_keep_speaker = ini.flag("voice_keep_speaker", 0);
+    log_voices        = ini.flag("log_voices", 1);
     sound_effects     = ini.flag("sound_effects", 0);
     gravity           = ini.flag("gravity", 1);
     weather           = ini.flag("weather", 1);

@@ -12,14 +12,14 @@ the rest of the game too. Each part has its own toggle in
 | `text_dialogue` | subtitles and your answers |
 | `text_documents`, `text_quests`, `text_descriptions` | notes, books, terminals; objectives; perks, messages, loading screens |
 | `text_menus` | buttons and menus (off by default) |
-| `voice_lines` | which recording plays, mouths move along. `voice_keep_speaker=1` keeps everyone's voice |
+| `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice |
 | `sound_effects` | all other sounds (off by default) |
 | `gravity` | different in every interior and world map |
 | `weather` | sky, light, fog and rain of all weathers |
 | `jump_height` | one roll per seed |
 | `player_special`, `player_skills` | your points, moved around once when you first go outside |
 | `npc_special`, `npc_skills` | everybody else's |
-| `npc_size`, `creature_size` | |
+| `npc_size`, `creature_size` | people the story needs only change a little |
 | `enemy_types` | who is in the game's spawn lists |
 | `npc_weapons`, `npc_armor` | what people carry and wear |
 | `loot` | containers, shops, drops. Quest items stay put |
