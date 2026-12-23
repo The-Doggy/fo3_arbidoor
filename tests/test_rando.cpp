@@ -521,6 +521,7 @@ struct World {
     }
     map = { 0, 37, buckets.data(), (uint32_t)forms.size() };
     map_ptr = &map;
+    addr.game_alloc = (uint32_t)malloc;
     addr.all_forms = (uint32_t)&map_ptr;
   }
 };
@@ -784,7 +785,20 @@ void test_forms() {
 
   // names: same names, other places
   Scene n;
+  std::vector<Ptr> roaches, james;
+  for (int i = 0 ; i < 6 ; i++)
+    roaches.push_back(n.w.add(T_CREA, i == 3 ? "radroach " : "Radroach"));
+  Ptr glowing = n.w.add(T_CREA, "Glowing Radroach"), book = n.w.add(T_BOOK, "Same"), gun = n.w.add(T_NOTE, "Same");
+  james.push_back(n.w.add(T_NPC, "James"));
+  james.push_back(n.w.add(T_NPC, "Dad"));
   randomize(n, ALL_OFF "text_names=1", "a");
+  auto now = [](Ptr p) { return std::string(name_of(p)->data); };
+  for (Ptr p : roaches) {
+    CHECK(now(p) == now(roaches[0]) && now(p) != "Radroach");
+    CHECK(p == roaches[0] || name_of(p)->data != name_of(roaches[0])->data); // own copies
+  }
+  CHECK(now(glowing) != now(roaches[0]) && now(book) == now(gun) && now(book) != "Same");
+  CHECK(now(james[0]) == now(james[1]) && now(james[0]) == now(n.dad));
   std::set<std::string> names;
   for (Ptr p : n.npcs) names.insert(name_of(p)->data);
   for (Ptr p : n.creas) names.insert(name_of(p)->data);
@@ -792,7 +806,7 @@ void test_forms() {
   for (Ptr p : n.kids) names.insert(name_of(p)->data);
   names.insert(name_of(n.dad)->data);
   names.insert(name_of(n.dog)->data);
-  CHECK(names.size() == 73 && !names.count("Dog"));
+  CHECK(names.size() >= 70 && !names.count("Dog"));
 
   // without safe_story everyone changes
   Scene all;

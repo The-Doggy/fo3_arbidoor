@@ -19,6 +19,7 @@ struct {
   uint32_t player     = 0x0107A104, // PlayerCharacter*
            all_forms  = 0x0106DD14, // map of form ID > TESForm*
            settings   = 0x010701A8, // game settings (GMST)
+           game_alloc = 0x00401000, // the game's malloc: (size)
            frame_call = 0x006EEC86, // main loop: call frame()
            frame_fn   = 0x006EDBE0,
            stage_call = 0x00524FE3, // the SetStage command: call TESQuest::SetStage(stage)

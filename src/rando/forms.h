@@ -108,12 +108,20 @@ inline void shuffle_names(Forms &f, uint64_t seed) {
     { T_CONT, T_DOOR, T_ACTI, T_TACT, T_TERM, T_FURN },
     { T_CELL, T_WRLD }, { T_QUST }, { T_PERK }
   };
+  auto alloc = (char *(__cdecl *)(uint32_t))addr.game_alloc;
+  if (!readable((void*)addr.game_alloc, 16)) {
+    log("SKIPPED text_names: game memory not found");
+    return;
+  }
   Rng rng(seed, "names");
-  int n = 0, skipped = 0;
+  int n = 0, skipped = 0, unique = 0;
   std::string list;
   for (auto &g : groups) {
-    std::vector<GameStr*> at_;
-    std::vector<GameStr> strs;
+    // there are many records with the same name, like all kinds of radroaches.
+    // these get the same new one
+    std::vector<std::pair<GameStr*, size_t> > at_; // name, its place in 'names'
+    std::vector<std::string> names;
+    std::map<std::string, size_t> index;
     for (int type : g)
       for (Ptr p : f.of[type]) {
         GameStr *s = is_player(p) ? 0 : name_of(p); // the player's names the .arb
@@ -121,16 +129,33 @@ inline void shuffle_names(Forms &f, uint64_t seed) {
           if (skipped++ < 20)
             list += std::string(" ") + s->data;
         } else if (s) {
-          at_.push_back(s);
-          strs.push_back(*s);
+          std::string key = type == T_NPC && is_dad(p) ? "dad" : lower(trim(s->data)); // he's also called james
+          auto it = index.insert({ key, names.size() });
+          if (it.second)
+            names.push_back(s->data);
+          at_.push_back({ s, it.first->second });
         }
       }
-    rng.shuffle(strs);
-    for (size_t i = 0 ; i < at_.size() ; i++)
-      *at_[i] = strs[i];
-    n += at_.size();
+    std::vector<size_t> to(names.size());
+    for (size_t i = 0 ; i < to.size() ; i++)
+      to[i] = i;
+    for (size_t i = to.size() ; i > 1 ; i--) // one big circle, so nothing keeps its name
+      std::swap(to[i - 1], to[rng.below((uint32_t)i - 1)]);
+    for (auto &a : at_) {
+      const std::string &name = names[to[a.second]];
+      // everyone needs their own copy, in case the game frees it. the old one is
+      // left behind, something may still point to it
+      char *copy = alloc((uint32_t)name.size() + 1);
+      if (!copy)
+        continue;
+      memcpy(copy, name.c_str(), name.size() + 1);
+      a.first->data = copy;
+      a.first->len = a.first->size = (uint16_t)name.size();
+      n++;
+    }
+    unique += names.size();
   }
-  log("text_names: shuffled %d, left out %d internal names:%s", n, skipped, list.c_str());
+  log("text_names: shuffled %d (%d different), left out %d internal names:%s", n, unique, skipped, list.c_str());
 }
 
 struct Setting { void *vtbl; union { char *s; float f; int i; } v; const char *name; };

@@ -11,7 +11,7 @@ the rest of the game too. Each part has its own toggle in
 | `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!`, 3 goes to the birthday party (off by default) |
 | `dump_scenes` | writes the scripts of the childhood scenes to `arbidoor_scenes.txt`, for hunting bugs (off by default) |
 | `doors` | where doors lead, see [Doors](#doors) |
-| `text_names` | names of people, items, places and quests |
+| `text_names` | names of people, items, places and quests. Things that had the same name still do, so every radroach gets the same new one |
 | `text_dialogue` | subtitles and your answers. Tags like `<Lie.>` stay on their option, `text_tags=1` moves them too |
 | `text_documents`, `text_quests`, `text_descriptions` | notes, books, terminals; objectives; perks, messages, loading screens |
 | `text_choices` | choices in message boxes, like the G.O.A.T. answers. What they do stays the same, and buttons like yes, no and cancel are left alone |
