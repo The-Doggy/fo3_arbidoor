@@ -64,7 +64,7 @@ inline Overlay *build_overlay(const std::string &path) {
     TextSpots spots;
     const int on[TEXT_KINDS] = { c.text_dialogue, c.text_dialogue, c.text_documents, c.text_quests, c.text_descriptions };
     static const char *const stream[TEXT_KINDS] = { "line", "prompt", "document", "quest", "desc" };
-    if (read_esm(src, spots))
+    if (read_esm(src, spots, c.text_tags))
       for (int k = 0 ; k < TEXT_KINDS ; k++)
         if (on[k])
           texts += shuffle_text(spots[k], Rng(fh.seed, (stream[k] + name).c_str()), *o);

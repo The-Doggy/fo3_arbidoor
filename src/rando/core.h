@@ -128,7 +128,7 @@ struct Range { float lo, hi; };
 struct Config {
   int enabled, doors, safe_story, dump_scenes, skip_intro;
   // text
-  int text_names, text_dialogue, text_documents, text_quests, text_descriptions, text_menus;
+  int text_names, text_dialogue, text_tags, text_documents, text_quests, text_descriptions, text_menus;
   // sound
   int voice_lines, voice_keep_speaker, sound_effects, log_voices;
   // world
@@ -148,6 +148,7 @@ struct Config {
     dump_scenes       = ini.flag("dump_scenes", 0);
     text_names        = ini.flag("text_names", 1);
     text_dialogue     = ini.flag("text_dialogue", 1);
+    text_tags         = ini.flag("text_tags", 0);
     text_documents    = ini.flag("text_documents", 1);
     text_quests       = ini.flag("text_quests", 1);
     text_descriptions = ini.flag("text_descriptions", 1);

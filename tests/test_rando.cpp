@@ -248,6 +248,7 @@ void test_tags() {
   recs += dial(1, "Conv", "Talk with Amata") + dial(0, "GREETING", "GREETING") + dial(0, "x", "CG04ButchHelp")
           + rec("INFO", sub("RNAM", zs("I want %s, &sPlace; now"))) + rec("INFO", sub("RNAM", zs("1 < 2, you know")));
   std::string head = rec("TES4", sub("HEDR", "123456789012"));
+  int gone = 0;
   for (int seed = 0 ; seed < 50 ; seed++) {
     MemSource src;
     src.s = head + group("DIAL", recs);
@@ -272,7 +273,21 @@ void test_tags() {
     CHECK(line(2).find("[Intelligence] ") == 0 && line(2).find("how it works") == std::string::npos);
     CHECK(trim(line(3)).find(" [Lie]") == trim(line(3)).size() - 6);
     CHECK(line(4).find("<Lie.>") != std::string::npos);
+
+    TextSpots whole; // text_tags=1
+    CHECK(read_esm(src, whole, true) && whole[TEXT_PROMPT].size() == 66);
+    Overlay w;
+    shuffle_text(whole[TEXT_PROMPT], Rng(seed, "p"), w);
+    w.finish();
+    after = src.s;
+    w.apply(0, &after[0], after.size());
+    CHECK(after.substr(from) == src.s.substr(from));
+    for (int i = 0 ; i < 5 ; i++) {
+      gone += line(i).find_first_of("<[") == std::string::npos;
+      CHECK(line(i) != tagged[i]);
+    }
   }
+  CHECK(gone > 100);
 }
 
 void test_few_lines() { // people who have no other line of the same length

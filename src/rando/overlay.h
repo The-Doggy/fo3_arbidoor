@@ -357,8 +357,6 @@ inline void read_record(const char *type, const char *b, uint32_t len, uint32_t 
     bool speech = kind == TEXT_LINE || kind == TEXT_PROMPT;
     if (kind >= 0 && is_plain_text(b + pos, size, speech)) {
       TextSpot t(base + pos, std::string(b + pos, size - 1));
-      if (speech)
-        split_tags(t);
       (is_topic ? topic : spots[kind]).push_back(t);
     }
     pos += size;
@@ -389,7 +387,8 @@ inline void read_group(const char *b, uint32_t pos, uint32_t end, uint32_t base,
   }
 }
 
-inline bool read_esm(Source &src, TextSpots &spots) {
+// 'move_tags': tags go along with their words
+inline bool read_esm(Source &src, TextSpots &spots, bool move_tags = false) {
   static const char *const wanted[] = { "DIAL", "NOTE", "TERM", "BOOK", "QUST", "PERK", "LSCR", "MESG", "AVIF" };
   char h[24];
   if (!src.read(0, h, 24) || memcmp(h, "TES4", 4))
@@ -410,6 +409,10 @@ inline bool read_esm(Source &src, TextSpots &spots) {
       }
     pos += size;
   }
+  if (!move_tags)
+    for (int k : { TEXT_LINE, TEXT_PROMPT })
+      for (TextSpot &t : spots[k])
+        split_tags(t);
   return true;
 }
 
