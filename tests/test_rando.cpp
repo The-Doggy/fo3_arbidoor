@@ -239,7 +239,7 @@ void test_files() {
     MemSource src;
     src.s = bsa;
     Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, "", Rng(1, "v"), o) > 100);
+    CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, Rng(1, "v"), o) > 100);
     o.finish();
     std::string after = bsa;
     o.apply(0, &after[0], after.size());
@@ -257,7 +257,7 @@ void test_files() {
     MemSource src;
     src.s = make_bsa(f);
     Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, "", Rng(1, "v"), o) > 120);
+    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, Rng(1, "v"), o) > 120);
     o.finish();
     std::string after = src.s;
     o.apply(0, &after[0], after.size());
@@ -269,24 +269,6 @@ void test_files() {
         CHECK(now.count(a) == now.count(b));
         CHECK(!now.count(a) || now[a] == b);
       }
-  }
-
-  { // childhood lines stay, but do show up in the log
-    MemSource src;
-    src.s = bsa;
-    Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, "line1", Rng(1, "v"), o) > 50);
-    o.finish();
-    std::string after = bsa;
-    o.apply(0, &after[0], after.size());
-    auto now = play_all(after);
-    int stayed = 0;
-    for (auto &i : now)
-      if (i.first.find("\\line1") != std::string::npos) {
-        CHECK(i.first == i.second);
-        stayed += i.first.find(".ogg") != std::string::npos;
-      }
-    CHECK(stayed == 33 && o.kept == 33 && o.sounds.size() == 120);
   }
 
   Ini ini;
@@ -311,7 +293,6 @@ void test_files() {
   CHECK(read_file("Data\\other.txt") == esm);
   CHECK(fh.open.empty());
   CHECK(read_file(ARB_LOG).find("voice: sound\\voice\\") != std::string::npos);
-  CHECK(read_file(ARB_LOG).find("voice (in block): sound\\voice\\") != std::string::npos);
 }
 
 // ---- fake game ----
@@ -592,6 +573,7 @@ void test_forms() {
   // safe_story=0 changes everyone
   Scene all;
   randomize(all, "safe_story=0\ntext_names=0", "a");
+  CHECK(at<float>(all.dad, NPC_HEIGHT) >= 0.85f && at<float>(all.dad, NPC_HEIGHT) <= 1.1f);
   CHECK(at<float>(all.dad, NPC_HEIGHT) != 1 && at<uint8_t>(all.npcs[0], ACTOR_SPECIAL) != 0);
 
   // wrong layouts must be left alone

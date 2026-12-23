@@ -370,8 +370,12 @@ inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
       continue;
     }
     float &h = at<float>(p, NPC_HEIGHT);
-    if (c.npc_size && h > 0.05f && h < 10)
-      h *= size.real(c.npc_size_r.lo, c.npc_size_r.hi);
+    if (c.npc_size && h > 0.05f && h < 10) {
+      float mult = size.real(c.npc_size_r.lo, c.npc_size_r.hi);
+      if (in_story(p)) // must still fit through doors to get where scripts send them
+        mult = std::min(std::max(mult, 0.85f), 1.1f);
+      h *= mult;
+    }
     if (c.npc_special)
       for (int i = 0 ; i < SPECIAL_COUNT ; i++)
         at<uint8_t>(p, ACTOR_SPECIAL + i) = special.between(1, 10);

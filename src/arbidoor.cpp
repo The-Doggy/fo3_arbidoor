@@ -27,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 13
+#define ARBVERSION 14
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage
@@ -672,7 +672,7 @@ bool __declspec(dllexport) FOSEPlugin_Query(const FOSEInterface *fose, PluginInf
 }
 
 bool __declspec(dllexport) FOSEPlugin_Load(const FOSEInterface *fose) {
-  rando::start(fose);
+  rando::start(fose, ARBVERSION);
 
   // hijack start of fo3_load_save() function
   WriteRelCall(0x006D5756, uint32_t(hijack_preload) );

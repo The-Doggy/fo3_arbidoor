@@ -57,9 +57,9 @@ inline Overlay *build_overlay(const std::string &path) {
   // the file name is in the stream name, so a new dlc doesn't change the others
   if (bsa) {
     if (c.voice_lines)
-      voices = shuffle_sounds(src, "sound\\voice\\", c.voice_keep_speaker, true, c.safe_story ? "cg0" : "", Rng(fh.seed, ("voice" + name).c_str()), *o);
+      voices = shuffle_sounds(src, "sound\\voice\\", c.voice_keep_speaker, true, Rng(fh.seed, ("voice" + name).c_str()), *o);
     if (c.sound_effects)
-      sounds = shuffle_sounds(src, "sound\\fx\\", false, false, "", Rng(fh.seed, ("fx" + name).c_str()), *o);
+      sounds = shuffle_sounds(src, "sound\\fx\\", false, false, Rng(fh.seed, ("fx" + name).c_str()), *o);
   } else {
     TextSpots spots;
     const int on[TEXT_KINDS] = { c.text_dialogue, c.text_dialogue, c.text_documents, c.text_quests, c.text_descriptions };
@@ -75,8 +75,6 @@ inline Overlay *build_overlay(const std::string &path) {
   }
   o->finish();
   log("%s: shuffled %d voice lines, %d sound effects, %d texts", name.c_str(), voices, sounds, texts);
-  if (o->kept)
-    log("%s: %d childhood voice lines left alone", name.c_str(), o->kept);
   return o;
 }
 
@@ -113,14 +111,6 @@ HANDLE WINAPI my_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY
   return h;
 }
 
-// the game may read in blocks, so a line can start anywhere in a read. then
-// its neighbors are in there too: only the first few are worth a log entry
-inline void log_voice(const Overlay &o, uint32_t pos, uint32_t n) {
-  int left = 3;
-  for (auto s = o.sounds.lower_bound(pos) ; s != o.sounds.end() && s->first - pos < n && left-- ; ++s)
-    log("voice%s: %s", s->first == pos ? "" : " (in block)", s->second.c_str());
-}
-
 BOOL WINAPI my_ReadFile(HANDLE h, LPVOID buf, DWORD len, LPDWORD got, LPOVERLAPPED ov) {
   const Overlay *o = 0;
   EnterCriticalSection(&fh.lock);
@@ -145,8 +135,9 @@ BOOL WINAPI my_ReadFile(HANDLE h, LPVOID buf, DWORD len, LPDWORD got, LPOVERLAPP
   if (got)
     *got = n;
   if (ok) {
-    if (fh.cfg.log_voices && !o->sounds.empty() && !pos.HighPart)
-      log_voice(*o, pos.LowPart, n);
+    auto s = o->sounds.find(pos.LowPart);
+    if (fh.cfg.log_voices && !pos.HighPart && s != o->sounds.end())
+      log("voice: %s", s->second.c_str());
     uint32_t changed = o->apply(pos.QuadPart, (char*)buf, n);
     if (changed && InterlockedExchangeAdd((LONG*)&fh.served, changed) == 0)
       log("the game is reading shuffled files"); // so we know the hooks work

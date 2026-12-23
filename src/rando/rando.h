@@ -107,6 +107,7 @@ void on_save(void*) {
   st.save->WriteRecord(REC_STATS, 1, &done, 1);
 }
 void on_load(void*) {
+  log("loaded a save");
   uint32_t type, version, len;
   pl.stats_done = pl.been_outside = false;
   while (st.save->GetNextRecordInfo(&type, &version, &len)) {
@@ -117,18 +118,26 @@ void on_load(void*) {
     }
   }
 }
-void on_new_game(void*) { pl.stats_done = pl.been_outside = false; } // also for saves from before the mod
+void on_new_game(void*) {
+  log("new game");
+  pl.stats_done = pl.been_outside = false;
+} // also for saves from before the mod
 
 // ---- called from arbidoor.cpp ----
 
 // at plugin load, before the game opens its files
-inline void start(const FOSEInterface *fose) {
+inline void start(const FOSEInterface *fose, int version) {
   write_file(ARB_LOG, "", CREATE_ALWAYS);
   Ini ini;
   ini.parse(read_file(ARB_INI));
   st.cfg.read(ini);
   pick_seed(ini);
-  log("arbidoor, seed %s, game %08X, fose %08X", st.seed_text.c_str(), fose->runtimeVersion, fose->foseVersion);
+  log("arbidoor %d, seed %s, game %08X, fose %08X", version, st.seed_text.c_str(), fose->runtimeVersion, fose->foseVersion);
+  std::string set; // so a log says what it was made with
+  for (auto &i : ini.vals)
+    if (i.first != "seed" && i.second != "1" && i.first.find("_enabled") == std::string::npos)
+      set += " " + i.first + "=" + i.second;
+  log("safe_story=%d, everything on but:%s", st.cfg.safe_story, set.c_str());
   if (!st.cfg.enabled) {
     log("enabled=0, nothing to do");
     return;

@@ -21,7 +21,6 @@ namespace rando {
 
 struct Overlay {
   std::map<uint32_t, std::string> sounds; // where a voice line's data is > what plays it
-  int kept = 0; // voice lines left alone for the story
   struct Patch { uint32_t off, len, data; };
   std::vector<Patch> patches; // sorted by off, never overlapping
   std::string data;
@@ -122,9 +121,8 @@ inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector
 // scripted scenes wait for a line to end before they go on. so voice lines
 // ('same_length') only swap with lines of about the same size, and only with
 // ones that also do or don't have a .lip. otherwise dad may get a 5 minute
-// radio show and the scene looks stuck.
-// lines whose name starts with 'keep' stay where they are
-inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_folder, bool same_length, const std::string &keep, Rng rng, Overlay &out) {
+// radio show and the scene looks stuck
+inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_folder, bool same_length, Rng rng, Overlay &out) {
   std::vector<std::string> folders;
   std::vector<BsaFile> files;
   if (!read_bsa(src, folders, files))
@@ -149,19 +147,14 @@ inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_fold
     auto it = lips.find({ files[i].folder, files[i].name.substr(0, files[i].name.rfind('.')) });
     return it == lips.end() ? -1 : (int)it->second;
   };
-  int moved = 0, kept = 0;
+  int moved = 0;
   char rec[8];
   for (auto &f : found) {
     const BsaFile &file = files[f.second];
     if (same_length && src.read(file.rec, rec, 8)) // for the log, also if it won't move
       out.sounds[rd32(rec + 4)] = folders[file.folder] + "\\" + file.name;
-    if (!keep.empty() && file.name.compare(0, keep.size(), keep) == 0) {
-      kept++;
-      continue;
-    }
     groups[same_length && lip_of(f.second) >= 0 ? f.first + "+lip" : f.first].push_back(f.second);
   }
-  out.kept += kept;
 
   if (same_length) { // cut groups into pieces where the longest is < 1.25x the shortest
     std::map<std::string, std::vector<uint32_t> > pieces;
