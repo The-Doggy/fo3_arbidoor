@@ -532,7 +532,7 @@ void test_forms() {
     CHECK(x != randomize(c, "", "b"));
   }
   Scene s;
-  randomize(s, "text_names=0", "a");
+  randomize(s, "safe_story=1\ntext_names=0", "a");
   CHECK(std::string(name_of(s.player)->data) == "Dog" && at<float>(s.player, NPC_HEIGHT) == 1);
   int changed = 0;
   CHECK(at<float>(s.dad, NPC_HEIGHT) == 1 && at<uint8_t>(s.dad, ACTOR_SPECIAL) == 0);
@@ -593,9 +593,9 @@ void test_forms() {
   names.insert(name_of(n.dog)->data);
   CHECK(names.size() == 63 && !names.count("Dog"));
 
-  // safe_story=0 changes everyone
+  // without safe_story everyone changes
   Scene all;
-  randomize(all, "safe_story=0\ntext_names=0", "a");
+  randomize(all, "text_names=0", "a");
   CHECK(at<float>(all.dad, NPC_HEIGHT) >= 0.85f && at<float>(all.dad, NPC_HEIGHT) <= 1.1f);
   CHECK(at<float>(all.dad, NPC_HEIGHT) != 1 && at<uint8_t>(all.npcs[0], ACTOR_SPECIAL) != 0);
 
@@ -674,6 +674,7 @@ void test_running() {
   save.ReadRecordData = fake_read;
   st.save = &save;
   st.cfg.read(Ini());
+  st.cfg.safe_story = 1;
   st.applied = true;
   auto run = [&](int n) { while (n--) ((void (*)())code)(); };
 
