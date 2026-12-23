@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ctime>
+#include "dump.h"
 #include "filehook.h"
 #include "forms.h"
 #include "player.h"
@@ -16,6 +17,7 @@ struct {
   bool own_seed = false;  // seed= is set in the .ini
   bool active = false;    // right game version and enabled
   bool applied = false;   // forms are done
+  uint32_t stage_next = 0;
   uint32_t frame_next = 0, forms_seen = 0, ticks = 0;
   const FOSESerializationInterface *save = 0;
 } st;
@@ -100,6 +102,13 @@ void __fastcall frame_hook(void *main) {
   ((void (__thiscall*)(void*))st.frame_next)(main);
 }
 
+// quest stages set by scripts, so a log shows how far a scene got
+bool __fastcall stage_hook(void *quest, void*, uint32_t stage) {
+  if (readable(quest, F_ID + 4))
+    log("quest %08X: stage %u", id_of((Ptr)quest), stage & 0xFFFF);
+  return ((bool (__thiscall*)(void*, uint32_t))st.stage_next)(quest, stage);
+}
+
 // player stats are changed once per character. remember that in the save
 enum { REC_STATS = 0x54535241 }; // 'ARST'
 void on_save(void*) {
@@ -126,8 +135,16 @@ void on_new_game(void*) {
 // ---- called from arbidoor.cpp ----
 
 // at plugin load, before the game opens its files
-inline void start(const FOSEInterface *fose, int version) {
+// false if the mod should not run at all
+inline bool start(const FOSEInterface *fose, int version) {
   write_file(ARB_LOG, "", CREATE_ALWAYS);
+  std::string others = other_copies();
+  if (!others.empty()) {
+    log("SKIPPED everything: there is another arbidoor in the same folder: %s", others.c_str());
+    MessageBoxA(0, ("There is more than one arbidoor in Data\\fose\\plugins.\n\nClose the game and delete: " + others).c_str(),
+                "arbidoor", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    return false;
+  }
   Ini ini;
   ini.parse(read_file(ARB_INI));
   st.cfg.read(ini);
@@ -140,14 +157,17 @@ inline void start(const FOSEInterface *fose, int version) {
   log("safe_story=%d, everything on but:%s", st.cfg.safe_story, set.c_str());
   if (!st.cfg.enabled) {
     log("enabled=0, nothing to do");
-    return;
+    return true;
   }
   if (fose->runtimeVersion != 0x01070030) {
     log("SKIPPED everything but doors: this is not Fallout 3 1.7.0.3");
-    return;
+    return true;
   }
   st.active = true;
+  if (st.cfg.dump_scenes)
+    dump_scenes("Data\\Fallout3.esm");
   install_file_hooks(st.cfg, st.seed);
+  st.stage_next = hook_call(addr.stage_call, addr.stage_fn, (uint32_t)stage_hook, "logging quest stages");
   st.frame_next = hook_call(addr.frame_call, addr.frame_fn, (uint32_t)frame_hook, "gravity, player stats and new games");
 
   if (st.cfg.player_special || st.cfg.player_skills || st.cfg.gravity) {
@@ -161,6 +181,7 @@ inline void start(const FOSEInterface *fose, int version) {
     } else
       log("SKIPPED player stats and remembering you left the vault: can't store things in saves");
   }
+  return true;
 }
 
 // right before a save is loaded

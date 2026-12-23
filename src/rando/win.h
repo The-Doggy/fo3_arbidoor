@@ -54,6 +54,29 @@ inline void log(const char *fmt, ...) {
   write_file(ARB_LOG, buf, OPEN_ALWAYS);
 }
 
+// other copies of this mod next to this one, whatever they are called. two at
+// once shuffle everything twice, and older ones don't know about each other
+inline std::string other_copies() {
+  char path[MAX_PATH] = "";
+  HMODULE me = 0;
+  if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          (LPCSTR)&other_copies, &me) || !GetModuleFileNameA(me, path, sizeof(path)))
+    return "";
+  std::string full = path, dir = full.substr(0, full.find_last_of("\\/") + 1),
+              own = lower(full.substr(dir.size())), found;
+  WIN32_FIND_DATAA f;
+  HANDLE h = FindFirstFileA((dir + "*.dll").c_str(), &f);
+  if (h == INVALID_HANDLE_VALUE)
+    return "";
+  do {
+    // the name every version gives itself, see FOSEPlugin_Query
+    if (lower(f.cFileName) != own && read_file((dir + f.cFileName).c_str()).find("FO3arbidoor") != std::string::npos)
+      found += (found.empty() ? "" : ", ") + std::string(f.cFileName);
+  } while (FindNextFileA(h, &f));
+  FindClose(h);
+  return found;
+}
+
 inline bool readable(const void *p, size_t len) {
   const char *at = (const char*)p, *end = at + len;
   if (at < (const char*)0x10000 || end < at)

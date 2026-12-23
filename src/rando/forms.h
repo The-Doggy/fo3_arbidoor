@@ -362,9 +362,17 @@ inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
   for (Ptr p : f.of[T_NPC]) {
     if (is_player(p))
       continue;
-    if (is_dad(p))
-      log("dad: %08X, flags %08X, script %d, height %.2f", id_of(p), at<uint32_t>(p, ACTOR_FLAGS),
-          has_script(p), at<float>(p, NPC_HEIGHT));
+    if (is_dad(p)) {
+      std::string items;
+      each(p, ACTOR_ITEMS, [&](void *&e) {
+        Ptr i = ((ItemCount*)e)->form;
+        char s[12];
+        snprintf(s, sizeof(s), " %08X", f.known.count(i) ? id_of(i) : 0);
+        items += s;
+      });
+      log("dad: %08X, flags %08X, script %d, height %.2f, items%s", id_of(p), at<uint32_t>(p, ACTOR_FLAGS),
+          has_script(p), at<float>(p, NPC_HEIGHT), items.c_str());
+    }
     if (c.safe_story && in_story(p)) {
       story++;
       continue;

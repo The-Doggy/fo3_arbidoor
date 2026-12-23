@@ -295,6 +295,29 @@ void test_files() {
   CHECK(read_file(ARB_LOG).find("voice: sound\\voice\\") != std::string::npos);
 }
 
+void test_dump() {
+  auto rid = [](std::string r, uint32_t id) { return r.replace(12, 4, u32(id)); };
+  std::string quests = rid(rec("QUST", sub("EDID", zs("CG01")) + sub("SCRI", u32(0x77)) + sub("INDX", u16(10)) + sub("SCTX", "set x to 1\r\nSetStage CG01 20")), 0x55)
+                       + rec("QUST", sub("EDID", zs("MS11")) + sub("SCTX", "nothing here")),
+              scripts = rid(rec("SCPT", sub("EDID", zs("babyscript")) + sub("SCTX", "timer stuff")), 0x77)
+                        + rec("SCPT", sub("EDID", zs("other")) + sub("SCTX", "not this")),
+              infos = rec("INFO", sub("QSTI", u32(0x55)) + sub("NAM1", zs("come here")))
+                      + rec("INFO", sub("QSTI", u32(0x56)) + sub("NAM1", zs("go away"))),
+              cells = rec("CELL", sub("EDID", zs("Vault101a"))) + group("xxxx", rec("REFR", sub("EDID", zs("CribGate"))) + rec("REFR", sub("NAME", "zzzz")) + rec("ACHR", sub("NAME", u32(0xABC))))
+                      + rec("CELL", sub("EDID", zs("Megaton"))) + group("yyyy", rec("REFR", sub("EDID", zs("BombRef"))));
+  MemSource src; // dialogue comes before the quests here, order must not matter
+  src.s = rec("TES4", sub("HEDR", "123456789012")) + group("DIAL", infos) + group("CELL", cells) + group("SCPT", scripts) + group("QUST", quests);
+  SceneDump d;
+  CHECK(d.read(src));
+  for (const char *yes : { "EDID: CG01", "SetStage CG01 20", "INDX: 0A00", "timer stuff", "come here", "Vault101a", "CribGate", "ACHR", "NAME: BC0A0000" })
+    CHECK(d.out.find(yes) != std::string::npos);
+  for (const char *no : { "MS11", "not this", "go away", "7A7A7A7A", "Megaton", "BombRef" })
+    CHECK(d.out.find(no) == std::string::npos);
+  src.s.resize(src.s.size() - 5);
+  SceneDump bad;
+  CHECK(!bad.read(src));
+}
+
 // ---- fake game ----
 
 struct World {
@@ -714,6 +737,7 @@ void test_running() {
 int main() {
   test_core();
   test_files();
+  test_dump();
   test_forms();
   test_running();
   printf("%d checks, %d failed\n", checks, failed);

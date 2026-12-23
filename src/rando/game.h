@@ -20,7 +20,9 @@ struct {
            all_forms  = 0x0106DD14, // map of form ID > TESForm*
            settings   = 0x010701A8, // game settings (GMST)
            frame_call = 0x006EEC86, // main loop: call frame()
-           frame_fn   = 0x006EDBE0;
+           frame_fn   = 0x006EDBE0,
+           stage_call = 0x00524FE3, // the SetStage command: call TESQuest::SetStage(stage)
+           stage_fn   = 0x0055C9C0;
 } addr;
 
 enum FormType {
