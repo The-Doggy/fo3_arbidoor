@@ -8,6 +8,7 @@ the rest of the game too. Each part has its own toggle in
 | Toggle | What it does |
 |---|---|
 | `safe_story` | on: dad and other people the story needs keep their size, stats and gear, and gravity is normal until you leave Vault 101. Keeps scripted scenes from getting stuck |
+| `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!` (off by default) |
 | `dump_scenes` | writes the scripts of the childhood scenes to `arbidoor_scenes.txt`, for hunting bugs (off by default) |
 | `doors` | where doors lead, see [Doors](#doors) |
 | `text_names` | names of people, items, places and quests |

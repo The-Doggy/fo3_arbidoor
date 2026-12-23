@@ -6,6 +6,7 @@
 #include "filehook.h"
 #include "forms.h"
 #include "player.h"
+#include "scenes.h"
 #include "../fose_types.h"
 
 namespace rando {
@@ -89,6 +90,8 @@ inline void tick() {
     return;
   if (at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
     pl.been_outside = true;
+  else if (!pl.been_outside)
+    watch_scenes(st.cfg.skip_intro);
   // the scenes in vault 101 were made for normal gravity
   if (st.cfg.gravity && (pl.been_outside || !st.cfg.safe_story))
     change_gravity(p, st.cfg, st.seed);

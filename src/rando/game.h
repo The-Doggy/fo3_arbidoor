@@ -22,13 +22,14 @@ struct {
            frame_call = 0x006EEC86, // main loop: call frame()
            frame_fn   = 0x006EDBE0,
            stage_call = 0x00524FE3, // the SetStage command: call TESQuest::SetStage(stage)
-           stage_fn   = 0x0055C9C0;
+           stage_fn   = 0x0055C9C0,
+           set_pos    = 0x00522910; // SetPos command: (ref, 'X' to 'Z', value)
 } addr;
 
 enum FormType {
   T_CLASS = 0x07, T_SCRIPT = 0x11, T_ACTI = 0x15, T_TACT, T_TERM, T_ARMO, T_BOOK, T_CLOT, T_CONT, T_DOOR,
   T_MISC = 0x1F, T_FURN = 0x27, T_WEAP, T_AMMO, T_NPC, T_CREA, T_LVLC, T_LVLN, T_KEYM, T_ALCH,
-  T_NOTE = 0x31, T_LVLI = 0x34, T_WTHR, T_CLMT, T_CELL = 0x39, T_WRLD = 0x41, T_QUST = 0x47,
+  T_NOTE = 0x31, T_LVLI = 0x34, T_WTHR, T_CLMT, T_CELL = 0x39, T_REFR = 0x3A, T_ACHR, T_ACRE, T_WRLD = 0x41, T_QUST = 0x47,
   T_PERK = 0x56, T_COUNT = 0x67
 };
 

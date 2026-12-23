@@ -734,12 +734,82 @@ void test_running() {
   CHECK(!st.applied);
 }
 
+// ---- childhood ----
+
+uint32_t fake_now;
+World *vault;
+std::vector<std::pair<uint32_t, int> > stages; // in the order they were set
+bool __thiscall fake_stage(void *q, uint32_t stage) {
+  uint32_t id = id_of((Ptr)q);
+  stages.push_back({ id, (int)stage });
+  at<uint8_t>(q, QUEST_STAGE) = stage;
+  if (stage == 100 && id != Q_GOAT) // starts the next one
+    at<uint8_t>(vault->forms[id == Q_BIRTH ? Q_BABY : id == Q_BABY ? Q_PARTY : Q_GOAT], QUEST_STAGE) = 5;
+  return true;
+}
+void __cdecl fake_pos(void *ref, int axis, float v) { at<float>(ref, REF_POS + 4 * (axis - 'X')) = v; }
+
+void test_scenes() {
+  auto play = [](int skip, int seconds) {
+    for (int i = 0 ; i < seconds * 10 ; i++) {
+      fake_now += 100;
+      watch_scenes(skip);
+    }
+  };
+  auto stage = [](uint32_t q) -> uint8_t& { return at<uint8_t>(vault->forms[q], QUEST_STAGE); };
+  scene.clock = [] { return fake_now; };
+  addr.stage_fn = (uint32_t)fake_stage;
+  addr.set_pos = (uint32_t)fake_pos;
+  World w;
+  vault = &w;
+  for (uint32_t q : { Q_BIRTH, Q_BABY, Q_PARTY, Q_GOAT })
+    w.add(T_QUST, 0, q);
+  Ptr dad = w.add(T_ACHR, 0, ID_BABY_DAD);
+  for (uint32_t m : { 0x000457C2, 0x000457C0, 0x000401BA, 0x0003A180 })
+    at<float>(w.add(T_REFR, 0, m), REF_POS) = m;
+  w.publish();
+
+  play(2, 60); // nothing going on
+  CHECK(stages.empty());
+  stage(Q_BIRTH) = 9; // too early
+  play(2, 30);
+  CHECK(stages.empty());
+  stage(Q_BIRTH) = 10;
+  play(0, 60); // off
+  CHECK(stages.empty());
+  play(1, 30); // only birth
+  CHECK(stages.size() == 1 && stages[0].first == Q_BIRTH && stages[0].second == 100);
+  play(2, 30); // the rest, in order
+  std::vector<std::pair<uint32_t, int> > want = { { Q_BIRTH, 100 }, { Q_BABY, 100 }, { Q_PARTY, 10 }, { Q_PARTY, 100 }, { Q_GOAT, 100 } };
+  CHECK(stages == want);
+  play(2, 60); // and then it's over
+  CHECK(stages.size() == 5);
+
+  stages.clear();
+  stage(Q_BABY) = 10; // waits for you, not for dad
+  play(0, 300);
+  CHECK(stages.empty());
+  stage(Q_BABY) = 14;
+  play(0, 15); // still fine
+  CHECK(at<float>(dad, REF_POS) == 0);
+  play(0, 10);
+  CHECK(at<float>(dad, REF_POS) == 0x000457C2 && stages.empty());
+  play(0, 10); // and if that didn't help either
+  CHECK(stages.size() == 1 && stages[0].second == 16);
+  play(0, 40);
+  CHECK(at<float>(dad, REF_POS) == 0x000457C2 && stages.size() == 1);
+  stage(Q_BABY) = 20; // he made it
+  play(0, 100);
+  CHECK(at<float>(dad, REF_POS) == 0x000457C2 && stages.size() == 1);
+}
+
 int main() {
   test_core();
   test_files();
   test_dump();
   test_forms();
   test_running();
+  test_scenes();
   printf("%d checks, %d failed\n", checks, failed);
   return failed != 0;
 }
