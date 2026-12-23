@@ -98,7 +98,7 @@ struct Ini {
 struct Range { float lo, hi; };
 
 struct Config {
-  int enabled, doors;
+  int enabled, doors, safe_story;
   // text
   int text_names, text_dialogue, text_documents, text_quests, text_descriptions, text_menus;
   // sound
@@ -115,6 +115,7 @@ struct Config {
   void read(const Ini &ini) {
     enabled           = ini.flag("enabled", 1);
     doors             = ini.flag("doors", 1);
+    safe_story        = ini.flag("safe_story", 1);
     text_names        = ini.flag("text_names", 1);
     text_dialogue     = ini.flag("text_dialogue", 1);
     text_documents    = ini.flag("text_documents", 1);

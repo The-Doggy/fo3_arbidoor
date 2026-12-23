@@ -239,7 +239,7 @@ void test_files() {
     MemSource src;
     src.s = bsa;
     Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, Rng(1, "v"), o) > 100);
+    CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, "", Rng(1, "v"), o) > 100);
     o.finish();
     std::string after = bsa;
     o.apply(0, &after[0], after.size());
@@ -257,7 +257,7 @@ void test_files() {
     MemSource src;
     src.s = make_bsa(f);
     Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, Rng(1, "v"), o) > 120);
+    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, "", Rng(1, "v"), o) > 120);
     o.finish();
     std::string after = src.s;
     o.apply(0, &after[0], after.size());
@@ -269,6 +269,24 @@ void test_files() {
         CHECK(now.count(a) == now.count(b));
         CHECK(!now.count(a) || now[a] == b);
       }
+  }
+
+  { // childhood lines stay, but do show up in the log
+    MemSource src;
+    src.s = bsa;
+    Overlay o;
+    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, "line1", Rng(1, "v"), o) > 50);
+    o.finish();
+    std::string after = bsa;
+    o.apply(0, &after[0], after.size());
+    auto now = play_all(after);
+    int stayed = 0;
+    for (auto &i : now)
+      if (i.first.find("\\line1") != std::string::npos) {
+        CHECK(i.first == i.second);
+        stayed += i.first.find(".ogg") != std::string::npos;
+      }
+    CHECK(stayed == 33 && o.kept == 33 && o.sounds.size() == 120);
   }
 
   Ini ini;
@@ -293,6 +311,7 @@ void test_files() {
   CHECK(read_file("Data\\other.txt") == esm);
   CHECK(fh.open.empty());
   CHECK(read_file(ARB_LOG).find("voice: sound\\voice\\") != std::string::npos);
+  CHECK(read_file(ARB_LOG).find("voice (in block): sound\\voice\\") != std::string::npos);
 }
 
 // ---- fake game ----
@@ -351,7 +370,7 @@ std::vector<Ptr> forms_in(Ptr owner, uint32_t off, bool list = false) {
 struct Scene {
   World w;
   std::vector<Ptr> npcs, conts, lists, creas, lvlc, lvln, weathers;
-  Ptr player, caps, quest_gun, scripted, laser, child, dog, gear_list;
+  Ptr player, caps, quest_gun, scripted, laser, child, dad, dog, gear_list;
   Setting jump = { 0, {}, "fJumpHeightMin" };
 
   Scene() {
@@ -412,6 +431,10 @@ struct Scene {
       w.item(cr, ACTOR_ITEMS, guns[i]);
       creas.push_back(cr);
     }
+    dad = w.add(T_NPC, "Dad"); // no flag or script, only the name
+    at<void*>(dad, NPC_RACE) = race;
+    at<float>(dad, NPC_HEIGHT) = 1;
+    w.item(dad, ACTOR_ITEMS, suits[1]);
     child = w.add(T_NPC, "Kid");
     at<void*>(child, NPC_RACE) = kid_race;
     w.item(child, ACTOR_ITEMS, suits[0]);
@@ -508,6 +531,8 @@ void test_forms() {
   randomize(s, "text_names=0", "a");
   CHECK(std::string(name_of(s.player)->data) == "Dog" && at<float>(s.player, NPC_HEIGHT) == 1);
   int changed = 0;
+  CHECK(at<float>(s.dad, NPC_HEIGHT) == 1 && at<uint8_t>(s.dad, ACTOR_SPECIAL) == 0);
+  CHECK(std::string(name_of(forms_in(s.dad, ACTOR_ITEMS)[0])->data) == "Suit 1");
   for (Ptr n : s.npcs) {
     auto v = forms_in(n, ACTOR_ITEMS);
     CHECK(v.size() == 5);
@@ -515,7 +540,13 @@ void test_forms() {
     CHECK(v[4] == s.gear_list);
     float h = at<float>(n, NPC_HEIGHT);
     CHECK(h >= 0.6f && h <= 1.5f);
-    CHECK(!((at<uint32_t>(n, ACTOR_FLAGS) & ACTOR_ESSENTIAL) || has_script(n)) || (h >= 0.85f && h <= 1.1f));
+    if (in_story(n)) { // as they were
+      int i = std::find(s.npcs.begin(), s.npcs.end(), n) - s.npcs.begin();
+      CHECK(i < 13 && h == 1 && at<uint8_t>(n, ACTOR_SPECIAL) == 0);
+      CHECK(std::string(name_of(v[0])->data) == "Gun " + std::to_string(i));
+      CHECK(std::string(name_of(v[1])->data) == "Suit " + std::to_string(i));
+      continue;
+    }
     for (int i = 0 ; i < 7 ; i++)
       CHECK(at<uint8_t>(n, ACTOR_SPECIAL + i) >= 1 && at<uint8_t>(n, ACTOR_SPECIAL + i) <= 10);
   }
@@ -554,8 +585,14 @@ void test_forms() {
   for (Ptr p : n.npcs) names.insert(name_of(p)->data);
   for (Ptr p : n.creas) names.insert(name_of(p)->data);
   names.insert(name_of(n.child)->data);
+  names.insert(name_of(n.dad)->data);
   names.insert(name_of(n.dog)->data);
-  CHECK(names.size() == 62 && !names.count("Dog"));
+  CHECK(names.size() == 63 && !names.count("Dog"));
+
+  // safe_story=0 changes everyone
+  Scene all;
+  randomize(all, "safe_story=0\ntext_names=0", "a");
+  CHECK(at<float>(all.dad, NPC_HEIGHT) != 1 && at<uint8_t>(all.npcs[0], ACTOR_SPECIAL) != 0);
 
   // wrong layouts must be left alone
   Scene bad;
@@ -640,16 +677,22 @@ void test_running() {
   run(100);
   CHECK(frames == 201); // the game's own frame still ran each time
   CHECK(values[AV_STRENGTH] == 10 && !pl.stats_done); // still in the vault
+  CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == -68.6f); // childhood has normal gravity
+  st.cfg.safe_story = 0;
+  run(20);
+  st.cfg.safe_story = 1;
   float g1 = at<float>(phys[0], WORLD_GRAVITY + 8);
   CHECK(g1 != -68.6f && g1 <= -68.6f * 0.49f && g1 >= -68.6f * 1.51f);
+  st.cfg.safe_story = 0;
   run(100);
+  st.cfg.safe_story = 1;
   CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == g1); // doesn't pile up
 
   at<Ptr>(player, REF_CELL) = outside;
   at<void*>(object, OBJECT_WORLD) = phys[1];
   run(20);
   CHECK(at<float>(phys[1], WORLD_GRAVITY + 8) != g1);
-  CHECK(pl.stats_done);
+  CHECK(pl.stats_done && pl.been_outside);
   float total = 0, skills = 0;
   for (int i = 0 ; i < 7 ; i++) {
     total += values[AV_STRENGTH + i];
@@ -665,14 +708,15 @@ void test_running() {
 
   // once per character: survives save + load, a save from before rolls again
   on_save(0);
-  pl.stats_done = false;
+  pl.stats_done = pl.been_outside = false;
   reading = true;
   on_load(0);
-  CHECK(pl.stats_done);
+  CHECK(pl.stats_done && pl.been_outside);
   on_new_game(0);
-  CHECK(!pl.stats_done);
+  CHECK(!pl.stats_done && !pl.been_outside);
 
   // not gravity? hands off
+  pl.been_outside = true;
   at<float>(phys[0], WORLD_GRAVITY) = 3;
   at<float>(phys[0], WORLD_GRAVITY + 8) = 7;
   run(20);

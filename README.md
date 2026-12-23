@@ -7,6 +7,7 @@ the rest of the game too. Each part has its own toggle in
 
 | Toggle | What it does |
 |---|---|
+| `safe_story` | on: dad and other people the story needs keep their size, stats and gear, the childhood voice lines stay as they are, and gravity is normal until you leave Vault 101. Keeps scripted scenes from getting stuck |
 | `doors` | where doors lead, see [Doors](#doors) |
 | `text_names` | names of people, items, places and quests |
 | `text_dialogue` | subtitles and your answers |
@@ -19,7 +20,7 @@ the rest of the game too. Each part has its own toggle in
 | `jump_height` | one roll per seed |
 | `player_special`, `player_skills` | your points, moved around once when you first go outside |
 | `npc_special`, `npc_skills` | everybody else's |
-| `npc_size`, `creature_size` | people the story needs only change a little |
+| `npc_size`, `creature_size` | people the story needs don't change, see `safe_story` |
 | `enemy_types` | who is in the game's spawn lists |
 | `npc_weapons`, `npc_armor` | what people carry and wear |
 | `loot` | containers, shops, drops. Quest items stay put |

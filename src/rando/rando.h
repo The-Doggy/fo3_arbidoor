@@ -85,7 +85,10 @@ inline void tick() {
   Ptr p = player_in_cell();
   if (!p)
     return;
-  if (st.cfg.gravity)
+  if (at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
+    pl.been_outside = true;
+  // the scenes in vault 101 were made for normal gravity
+  if (st.cfg.gravity && (pl.been_outside || !st.cfg.safe_story))
     change_gravity(p, st.cfg, st.seed);
   if ((st.cfg.player_special || st.cfg.player_skills) && st.save && !pl.stats_done
       && at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
@@ -100,19 +103,21 @@ void __fastcall frame_hook(void *main) {
 // player stats are changed once per character. remember that in the save
 enum { REC_STATS = 0x54535241 }; // 'ARST'
 void on_save(void*) {
-  uint8_t done = pl.stats_done;
+  uint8_t done = (pl.stats_done ? 1 : 0) | (pl.been_outside ? 2 : 0);
   st.save->WriteRecord(REC_STATS, 1, &done, 1);
 }
 void on_load(void*) {
   uint32_t type, version, len;
-  pl.stats_done = false;
+  pl.stats_done = pl.been_outside = false;
   while (st.save->GetNextRecordInfo(&type, &version, &len)) {
     uint8_t done = 0;
-    if (type == REC_STATS && st.save->ReadRecordData(&done, 1) == 1)
-      pl.stats_done = done;
+    if (type == REC_STATS && st.save->ReadRecordData(&done, 1) == 1) {
+      pl.stats_done = done & 1;
+      pl.been_outside = done != 0; // stats are only done outside
+    }
   }
 }
-void on_new_game(void*) { pl.stats_done = false; } // also for saves from before the mod
+void on_new_game(void*) { pl.stats_done = pl.been_outside = false; } // also for saves from before the mod
 
 // ---- called from arbidoor.cpp ----
 
@@ -136,7 +141,7 @@ inline void start(const FOSEInterface *fose) {
   install_file_hooks(st.cfg, st.seed);
   st.frame_next = hook_call(addr.frame_call, addr.frame_fn, (uint32_t)frame_hook, "gravity, player stats and new games");
 
-  if (st.cfg.player_special || st.cfg.player_skills) {
+  if (st.cfg.player_special || st.cfg.player_skills || st.cfg.gravity) {
     fose->SetOpcodeBase(0x3AB0); // we have no commands, but saves are tagged with it
     uint32_t me = fose->GetPluginHandle();
     st.save = (const FOSESerializationInterface*)fose->QueryInterface(kInterface_Serialization);
@@ -145,7 +150,7 @@ inline void start(const FOSEInterface *fose) {
       st.save->SetLoadCallback(me, on_load);
       st.save->SetNewGameCallback(me, on_new_game);
     } else
-      log("SKIPPED player stats: can't store things in saves");
+      log("SKIPPED player stats and remembering you left the vault: can't store things in saves");
   }
 }
 

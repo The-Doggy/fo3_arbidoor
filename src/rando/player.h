@@ -7,6 +7,7 @@ namespace rando {
 
 struct Player {
   bool stats_done = false; // saved with the game, see rando.h
+  bool been_outside = false; // same
   float base_gravity = 0;
   uint32_t area = 0;
   bool gravity_logged = false;

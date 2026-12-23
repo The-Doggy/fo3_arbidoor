@@ -76,6 +76,17 @@ inline bool has_script(Ptr p) {
   return off && at<void*>(p, off) != 0;
 }
 
+inline bool is_dad(Ptr p) {
+  GameStr *s = name_of(p);
+  return s && (!_stricmp(s->data, "Dad") || !_stricmp(s->data, "James"));
+}
+
+// people that scripted scenes depend on. dad goes by name too, because it's
+// not known if all his versions are marked essential. use before names change
+inline bool in_story(Ptr p) {
+  return type_of(p) == T_NPC && ((at<uint32_t>(p, ACTOR_FLAGS) & ACTOR_ESSENTIAL) || has_script(p) || is_dad(p));
+}
+
 // calls fn(void *&entry) for all entries
 template <typename Fn> void each(void *owner, uint32_t off, Fn fn) {
   int n = 0;
@@ -276,7 +287,7 @@ inline void shuffle_items(Forms &f, const Config &c, uint64_t seed) {
       if (!f.known.count(p))
         return;
       visit(p);
-      if (!child) // adult clothes don't fit
+      if (!child && !(c.safe_story && in_story(npc))) // adult clothes don't fit
         swap_gear(p);
     });
   }
@@ -347,19 +358,20 @@ inline void shuffle_enemies(Forms &f, uint64_t seed) {
 
 inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
   Rng size(seed, "npc_size"), csize(seed, "creature_size"), special(seed, "npc_special"), skills(seed, "npc_skills");
-  int n = 0;
+  int n = 0, story = 0;
   for (Ptr p : f.of[T_NPC]) {
     if (is_player(p))
       continue;
-    float &h = at<float>(p, NPC_HEIGHT);
-    if (c.npc_size && h > 0.05f && h < 10) {
-      float mult = size.real(c.npc_size_r.lo, c.npc_size_r.hi);
-      // people the story needs have to fit through doors to get where scripts
-      // send them, so they stay close to normal
-      if ((at<uint32_t>(p, ACTOR_FLAGS) & ACTOR_ESSENTIAL) || has_script(p))
-        mult = std::min(std::max(mult, 0.85f), 1.1f);
-      h *= mult;
+    if (is_dad(p))
+      log("dad: %08X, flags %08X, script %d, height %.2f", id_of(p), at<uint32_t>(p, ACTOR_FLAGS),
+          has_script(p), at<float>(p, NPC_HEIGHT));
+    if (c.safe_story && in_story(p)) {
+      story++;
+      continue;
     }
+    float &h = at<float>(p, NPC_HEIGHT);
+    if (c.npc_size && h > 0.05f && h < 10)
+      h *= size.real(c.npc_size_r.lo, c.npc_size_r.hi);
     if (c.npc_special)
       for (int i = 0 ; i < SPECIAL_COUNT ; i++)
         at<uint8_t>(p, ACTOR_SPECIAL + i) = special.between(1, 10);
@@ -382,7 +394,7 @@ inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
     for (Ptr p : f.of[T_CLASS])
       for (int i = 0 ; i < SPECIAL_COUNT ; i++)
         at<uint8_t>(p, CLASS_SPECIAL + i) = special.between(1, 10);
-  log("npc/creature size, special and skills: %d actors", n);
+  log("npc/creature size, special and skills: %d actors, %d story people left alone", n, story);
 }
 
 // ---- world ----
