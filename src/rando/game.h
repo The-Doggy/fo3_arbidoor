@@ -31,6 +31,8 @@ struct {
            travel     = 0x007882F0, // PlayerCharacter: go on that trip, like fast travel
            actors     = 0x0107C0A0, // ProcessManager, not a pointer to it
            menus      = 0x011797C4, // a bool for each menu
+           box        = 0x00619700, // message box, see menu.h
+           box_result = 0x00619750, // which button was clicked
            console    = 0x0062B5D0, // the console: (bool create)
            console_print = 0x0062B190; // its Print(format, va_list)
 } addr;

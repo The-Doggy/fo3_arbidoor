@@ -6,6 +6,7 @@
 #include "filehook.h"
 #include "forms.h"
 #include "player.h"
+#include "menu.h"
 #include "play.h"
 #include "../fose_types.h"
 
@@ -139,6 +140,24 @@ inline void reload_settings() {
   fh.cfg.log_voices = c.log_voices;
 }
 
+// the choices go to the .ini, so they are still there when a save is loaded
+inline void menu_done() {
+  std::string text = read_file(ARB_INI);
+  for (auto &t : toggles)
+    if (menu.picked.*t.value != st.cfg.*t.value)
+      text = set_in_ini(text, t.key, menu.picked.*t.value ? "1" : "0");
+  if (text != read_file(ARB_INI)) {
+    write_file(ARB_INI, text.c_str(), CREATE_ALWAYS);
+    reload_settings();
+    for (auto &t : toggles) // can't write there? then they count until you load a save
+      if (st.cfg.*t.value != menu.picked.*t.value) {
+        log("couldn't store %s in " ARB_INI, t.key);
+        st.cfg.*t.value = menu.picked.*t.value;
+      }
+  }
+  apply_forms();
+}
+
 inline void tick() {
   st.ticks++;
   if (!st.applied) {
@@ -153,10 +172,18 @@ inline void tick() {
     st.forms_seen = n;
     return;
   }
+  if (menu.state != MENU_IDLE) { // each frame, or it feels slow. nothing else runs until it's done
+    if (!player_in_cell())
+      menu.state = MENU_IDLE; // back in the main menu
+    else if (run_menu())
+      menu_done();
+    return;
+  }
   if (st.ticks % 10)
     return;
   Ptr p = player_in_cell();
   if (!p) {
+    menu.shown = false;
     // still in the first main menu, so a new game can have new settings too
     if (!st.played && st.ticks % 60 == 0) {
       reload_settings();
@@ -165,6 +192,17 @@ inline void tick() {
     return;
   }
   st.played = true;
+  if (!new_game_started())
+    menu.shown = false; // the next new game asks again
+  else if (!menu.shown) {
+    menu.shown = true;
+    reload_settings(); // show what the file says now
+    if (st.cfg.new_game_menu) {
+      open_menu(st.cfg);
+      return;
+    }
+    apply_forms();
+  }
   if (at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
     pl.been_outside = true;
   watch_scenes(pl.been_outside || play.want >= 0 ? 0 : st.cfg.skip_intro);
@@ -288,6 +326,7 @@ inline bool start(const FOSEInterface *fose, int version) {
 
 // right before a save is loaded
 inline void before_load() {
+  menu.state = MENU_IDLE;
   reload_settings();
   apply_forms();
 }

@@ -1385,6 +1385,199 @@ void test_play() {
   CHECK(stages.size() == 6 && trips.size() == 6);
 }
 
+// ---- the menu of a new game ----
+
+std::vector<std::string> box; // text and buttons of the last one
+void (__cdecl *box_done)();
+int box_click = -1, boxes = 0;
+bool box_works = true;
+uint8_t box_menus[MENU_COUNT];
+bool __cdecl fake_box(const char *text, int a, const char *title, void (__cdecl *done)(), int b, int c, ...) {
+  CHECK(a == 0 && title && b == 0 && c == 0x17);
+  boxes++;
+  if (!box_works)
+    return false;
+  box = { text };
+  va_list args;
+  va_start(args, c);
+  while (const char *button = va_arg(args, const char*))
+    box.push_back(button);
+  va_end(args);
+  box_done = done;
+  box_menus[0] = 1;
+  return true;
+}
+int8_t __cdecl fake_box_result() { return box_click; }
+
+void test_menu() {
+  CHECK(set_in_ini("# loot=5\r\nLoot = 1\r\nx=2", "loot", "0") == "# loot=5\r\nLoot =0\r\nx=2");
+  CHECK(set_in_ini("a=1", "loot", "0") == "a=1\r\nloot=0\r\n" && set_in_ini("", "loot", "0") == "loot=0\r\n");
+  CHECK(set_in_ini("loot=1", "loot", "0") == "loot=0" && set_in_ini("loot_x=1\n", "loot", "0") == "loot_x=1\nloot=0\r\n");
+  std::set<std::string> keys;
+  int next = 0;
+  for (auto &p : pages) {
+    CHECK(p.first == next && p.end > p.first && p.end - p.first + 3 <= MENU_BUTTONS);
+    next = p.end;
+  }
+  CHECK(next == TOGGLES);
+  for (auto &t : toggles) { // the key and the setting belong together, and it works without a restart
+    Config off;
+    Ini ini;
+    ini.parse(std::string(t.key) + "=0\n");
+    off.read(ini);
+    CHECK(keys.insert(t.key).second && off.*t.value == 0);
+    ini.vals[t.key] = "1";
+    off.read(ini);
+    CHECK(off.*t.value == 1);
+    for (auto &r : restart_only)
+      CHECK(r.value != t.value);
+  }
+
+  static uint8_t player[0x700];
+  static Ptr player_ptr;
+  Scene s;
+  Ptr birth = s.w.add(T_QUST, 0, Q_BIRTH), cell = s.w.add(T_CELL);
+  for (int i = 1 ; i < CHILDHOOD ; i++)
+    s.w.add(T_QUST, 0, childhood[i].quest);
+  const char *mine = "# mine\ngravity=0\nplayer_special=0\nplayer_skills=0\n";
+  write_file(ARB_INI, mine, CREATE_ALWAYS);
+  std::string plain = describe(s), first = randomize(s, mine, "a");
+  s.use();
+  vault = &s.w;
+  player_ptr = player;
+  addr.player = (uint32_t)&player_ptr;
+  addr.box = (uint32_t)fake_box;
+  addr.box_result = (uint32_t)fake_box_result;
+  addr.menus = (uint32_t)box_menus;
+  addr.stage_fn = (uint32_t)fake_stage;
+  st.save = 0;
+  st.ini_text = read_file(ARB_INI);
+  menu.shown = false;
+  menu.state = MENU_IDLE;
+  play.want = -1;
+  pl = decltype(pl)();
+  auto run = [](int n) { while (n--) { fake_now += 16; tick(); } };
+  auto click = [&](const std::string &what) {
+    int found = -1;
+    for (size_t i = 1 ; i < box.size() ; i++)
+      if (box[i].compare(0, what.size(), what) == 0)
+        found = i - 1;
+    CHECK(found >= 0);
+    box_click = found;
+    box.clear();
+    box_done(); // the game calls this, then the box closes
+    run(3);
+    CHECK(box.empty());
+    box_menus[0] = 0;
+    run(3);
+  };
+  auto start = [&] { // main menu, then a new game
+    at<Ptr>(player, REF_CELL) = 0;
+    at<uint8_t>(birth, QUEST_STAGE) = 0;
+    box_menus[0] = 0;
+    run(20);
+    at<Ptr>(player, REF_CELL) = cell;
+    at<uint8_t>(birth, QUEST_STAGE) = 5;
+    boxes = 0;
+    box.clear();
+  };
+
+  start();
+  box_menus[MENU_LOADING - MENU_FIRST] = 1;
+  run(100);
+  CHECK(boxes == 0); // still loading
+  box_menus[MENU_LOADING - MENU_FIRST] = 0;
+  run(20);
+  CHECK(boxes == 1 && box.size() == 10 && box[1] == "Gravity: off" && box[2] == "Weather: on");
+  run(1000);
+  CHECK(boxes == 1 && menu.state == MENU_WAIT); // takes their time
+  click("Gravity"); CHECK(box[1] == "Gravity: on");
+  click("Names"); CHECK(box[5] == "Names: off");
+  click("Next"); CHECK(box[1] == "People's size: on" && box.size() == 9);
+  click("Enemy types");
+  click("Next");
+  click("Loot"); CHECK(box[3] == "Loot: off");
+  click("Next"); CHECK(box[1] == "Gravity: on"); // around, and nothing got lost
+  CHECK(describe(s) == first && st.cfg.loot); // not before they are done
+  int before = boxes;
+  click("Start");
+  CHECK(boxes == before && menu.state == MENU_IDLE);
+  CHECK(st.cfg.gravity && !st.cfg.loot && !st.cfg.enemy_types && !st.cfg.text_names && st.cfg.npc_size);
+  std::string file = read_file(ARB_INI);
+  CHECK(file.find("# mine\ngravity=1\n") == 0 && file.find("loot=0") != std::string::npos && file.find("npc_size") == std::string::npos);
+  std::string second = describe(s);
+  CHECK(second != first && second != plain);
+  run(500);
+  CHECK(boxes == before); // once
+  before_load();
+  CHECK(describe(s) == second); // a save has the same settings
+  at<uint8_t>(birth, QUEST_STAGE) = 40;
+  run(100);
+  CHECK(boxes == before);
+
+  start(); // all off, and it shows what the file says
+  run(20);
+  CHECK(box[1] == "Gravity: on" && box[5] == "Names: off");
+  click("Turn all off");
+  CHECK(box[1] == "Gravity: off" && box[2] == "Weather: off");
+  click("Turn all on"); click("Turn all off"); click("Start");
+  CHECK(describe(s) == plain);
+
+  start(); // closed without an answer
+  run(20);
+  box_menus[0] = 0;
+  run(1000);
+  CHECK(menu.state == MENU_IDLE && boxes == 1 && describe(s) == plain);
+
+  start(); // back to the main menu while it's open
+  run(20);
+  CHECK(menu.state == MENU_WAIT);
+  start();
+  CHECK(menu.state == MENU_IDLE);
+  run(20);
+  CHECK(boxes == 1 && menu.state == MENU_WAIT);
+  box_menus[0] = 0;
+  before_load(); // or a save
+  CHECK(menu.state == MENU_IDLE);
+
+  start(); // skip_intro waits for the menu
+  stages.clear();
+  st.cfg.skip_intro = 1;
+  run(20);
+  at<uint8_t>(birth, QUEST_STAGE) = 10;
+  run(600);
+  CHECK(stages.empty());
+  click("Start");
+  st.cfg.skip_intro = 1;
+  run(600);
+  CHECK(stages.size() == 1 && stages[0].second == 100);
+
+  box_works = false; // the game says no
+  start();
+  run(100);
+  CHECK(boxes == 1 && menu.state == MENU_IDLE);
+  box_works = true;
+  write_file(ARB_INI, "new_game_menu=0\n", CREATE_ALWAYS);
+  start();
+  run(100);
+  CHECK(boxes == 0);
+  write_file(ARB_INI, "enabled=0\n", CREATE_ALWAYS);
+  start();
+  run(100);
+  CHECK(boxes == 0 && describe(s) == plain);
+  write_file(ARB_INI, "loot=1\n", CREATE_ALWAYS); // can't write: counts until a save is loaded
+  start();
+  run(20);
+  HANDLE locked = CreateFileA(ARB_INI, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+  click("Weather"); click("Start");
+  CHECK(!st.cfg.weather && read_file(ARB_INI) == "loot=1\n");
+  CloseHandle(locked);
+  addr.box = 0x10; // unknown exe
+  start();
+  run(100);
+  CHECK(menu.state == MENU_IDLE);
+}
+
 int main() {
   test_core();
   test_files();
@@ -1400,6 +1593,7 @@ int main() {
   test_scenes();
   test_rescue();
   test_play();
+  test_menu();
   printf("%d checks, %d failed\n", checks, failed);
   return failed != 0;
 }

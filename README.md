@@ -14,6 +14,7 @@ Each part has its own toggle in
 | Toggle | What it does |
 |---|---|
 | `safe_story` | for when a scripted scene gets stuck (off by default): dad and other people the story needs keep their size, stats and gear, and gravity is normal until you leave Vault 101 |
+| `new_game_menu` | a menu at the start of a new game to switch everything that doesn't need a restart. Your choices are stored in `frando3.ini` (on by default) |
 | `help_stuck` | if someone gets stuck on a walk that the story waits for, moves them to where they want to go after 20 seconds (on by default) |
 | `play_scene` | for testing: jumps to a scene each time a save is loaded. The console command `PlayScene goat` does it once, `PlayScene` lists them. Use a save you don't need |
 | `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!`, 3 goes to the birthday party (off by default) |

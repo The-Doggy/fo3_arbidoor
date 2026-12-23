@@ -126,7 +126,7 @@ struct Ini {
 struct Range { float lo, hi; };
 
 struct Config {
-  int enabled, doors, safe_story, dump_scenes, skip_intro, help_stuck;
+  int enabled, doors, safe_story, dump_scenes, skip_intro, help_stuck, new_game_menu;
   std::string play_scene;
   // text
   int text_names, text_dialogue, text_tags, text_documents, text_quests, text_descriptions, text_choices, text_terminals, text_menus;
@@ -147,6 +147,7 @@ struct Config {
     safe_story        = ini.flag("safe_story", 0);
     skip_intro        = (int)ini.num("skip_intro", 0, 0, 3);
     help_stuck        = ini.flag("help_stuck", 1);
+    new_game_menu     = ini.flag("new_game_menu", 1);
     play_scene        = ini.str("play_scene");
     dump_scenes       = (int)ini.num("dump_scenes", 0, 0, 2);
     text_names        = ini.flag("text_names", 1);
@@ -184,7 +185,7 @@ struct Config {
   // enabled=0 while the game runs
   void all_off() {
     play_scene = "";
-    safe_story = skip_intro = help_stuck = text_names = text_menus = gravity = weather = jump_height = npc_size = creature_size
+    safe_story = skip_intro = help_stuck = new_game_menu = text_names = text_menus = gravity = weather = jump_height = npc_size = creature_size
       = npc_special = npc_skills = player_special = player_skills = enemy_types = npc_weapons = npc_armor = loot = 0;
   }
 
