@@ -4,7 +4,7 @@
 
 // compile with mingw32, or you know, suffer MSVC
 //
-// i686-w64-mingw32-g++ -mdll -mwindows -fpermissive -masm=intel -Os -s -static -o arbidoor.dll arbidoor.cpp
+// i686-w64-mingw32-g++ -mdll -mwindows -fpermissive -masm=intel -Os -s -static -o frando3.dll frando3.cpp
 //
 // permissive, because with all this pointer math the compiler can shut up
 // intel, because at&t syntax? are you crazy?
@@ -27,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 24
+#define ARBVERSION 25
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage
@@ -500,7 +500,7 @@ void load_seed() {
 } // load_seed()
 
 
-// read the door settings of arbidoor.ini, the rest is in rando/core.h
+// read the door settings of frando3.ini, the rest is in rando/core.h
 void read_cfg() {
   // same order as cfg.areas_enabled[]
   const char *areas[10] = {
@@ -509,7 +509,9 @@ void read_cfg() {
     "pitt_enabled", "pointlookout_enabled", "zeta_enabled", "brokensteel_enabled"
   };
   rando::Ini ini;
-  ini.parse(rando::read_file("arbidoor.ini") );
+  ini.parse(rando::read_file(ARB_INI) );
+  if (ini.vals.empty() ) // missing or being written right now
+    return;
 
   // 'doors' only toggles doors, 'enabled' is the whole mod
   cfg.enabled = ini.flag("enabled", 1) && ini.flag("doors", 1);
@@ -653,7 +655,7 @@ BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpreserved) {
 // prevent mingw32 mangling to _FOSE names
 bool __declspec(dllexport) FOSEPlugin_Query(const FOSEInterface *fose, PluginInfo *info) {
   info->infoVersion = PluginInfo::kInfoVersion; // static always 1 ?
-  info->name = "FO3arbidoor";
+  info->name = MOD_NAME;
   info->version = ARBVERSION;
 
   // since this is no longer developed, and you should always be on 1.7.0.3

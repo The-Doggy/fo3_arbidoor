@@ -441,6 +441,7 @@ void test_files() {
   CHECK(read_file(ARB_LOG).find("voice: sound\\voice\\") != std::string::npos);
 }
 
+void put_file(const char *name, const std::string &data);
 void test_dump() {
   auto rid = [](std::string r, uint32_t id) { return r.replace(12, 4, u32(id)); };
   std::string quests = rid(rec("QUST", sub("EDID", zs("CG01")) + sub("SCRI", u32(0x77)) + sub("INDX", u16(10)) + sub("SCTX", "set x to 1\r\nSetStage CG01 20")), 0x55)
@@ -459,6 +460,16 @@ void test_dump() {
     CHECK(d.out.find(yes) != std::string::npos);
   for (const char *no : { "MS11", "not this", "go away", "7A7A7A7A", "Megaton", "BombRef" })
     CHECK(d.out.find(no) == std::string::npos);
+  SceneDump every;
+  every.all = true;
+  CHECK(every.read(src));
+  for (const char *yes : { "EDID: CG01", "MS11", "not this", "Megaton", "BombRef" })
+    CHECK(every.out.find(yes) != std::string::npos);
+  CHECK(every.out.find("come here") == std::string::npos); // talk without a script
+  put_file("Data\\dump.txt", src.s);
+  PlainFile file("Data\\dump.txt"); // the same through a real file
+  SceneDump f;
+  CHECK(f.read(file) && f.out == d.out);
   src.s.resize(src.s.size() - 5);
   SceneDump bad;
   CHECK(!bad.read(src));
@@ -647,6 +658,9 @@ struct Scene {
       weathers.push_back(we);
     }
     jump.v.f = 100;
+    use();
+  }
+  void use() { // the game sees this one
     static MapEntry *b[1], e;
     e = { 0, 0, &jump };
     b[0] = &e;
@@ -680,14 +694,14 @@ std::string describe(Scene &s) {
 }
 
 std::string randomize(Scene &s, const char *ini_text, const char *seed) {
-  s.w.publish(); // there may be newer scenes
+  s.use(); // there may be newer scenes
   st.kid_clothes = { id_of(s.unworn) };
   Ini ini;
   ini.parse(ini_text);
   st.cfg.read(ini);
   st.seed = hash_str(seed);
   st.active = true;
-  st.applied = false;
+  st.applied = st.no_data = false;
   apply_forms();
   CHECK(st.applied);
   return describe(s);
@@ -855,6 +869,93 @@ bool fake_next(uint32_t *type, uint32_t *v, uint32_t *n) {
 }
 uint32_t fake_read(void *b, uint32_t n) { memcpy(b, saved.data(), n); return n; }
 
+// settings that change while the game runs
+std::string change(Scene &s, std::string ini) {
+  write_file(ARB_INI, ini.c_str(), CREATE_ALWAYS);
+  before_load();
+  return describe(s);
+}
+
+void test_reload() {
+  std::string plain, full, some;
+  const char *part = "loot=0\nnpc_size=0\nweather=0\nenemy_types=0\ntext_names=0\nnpc_armor=0\n";
+  { Scene s; plain = describe(s); }
+  { Scene s; full = randomize(s, "", "a"); }
+  { Scene s; some = randomize(s, part, "a"); }
+  CHECK(full != plain && some != plain && some != full);
+
+  Scene s;
+  CHECK(randomize(s, "", "a") == full);
+  for (int i = 0 ; i < 3 ; i++) { // off and on doesn't pile up
+    CHECK(change(s, ALL_OFF) == plain);
+    CHECK(change(s, "loot=1\n") == full);
+    CHECK(change(s, part) == some);
+    CHECK(change(s, "enabled=0\n") == plain);
+    CHECK(change(s, "enabled=1\n") == full);
+  }
+  // one by one, always the same as if the game started like that
+  for (const char *off : { "text_names", "loot", "npc_weapons", "npc_armor", "enemy_types", "npc_size", "creature_size",
+                           "npc_special", "npc_skills", "weather", "jump_height" }) {
+    std::string ini = std::string(off) + "=0\n", fresh;
+    { Scene other; fresh = randomize(other, ini.c_str(), "a"); }
+    Scene mine;
+    CHECK(fresh != full && randomize(mine, "", "a") == full);
+    CHECK(change(mine, ini) == fresh && change(mine, "loot=1\n") == full);
+  }
+}
+
+void test_reload_files() {
+  Scene s;
+  std::string plain = describe(s), full = randomize(s, "", "a");
+  // files that are gone, empty, cut off or nonsense
+  CHECK(change(s, "loot=1\n") == full);
+  DeleteFileA(ARB_INI);
+  before_load();
+  CHECK(describe(s) == full);
+  CHECK(change(s, "") == full);
+  CHECK(change(s, "# only this\n") == full && change(s, "=\n=5\n\x01\x02 what") == full);
+  CHECK(change(s, "npc_size_min=abc\nnpc_size_max=\ngravity_m") == full);
+  CHECK(change(s, "jump_height_min=nan\njump_height_max=1e99\nlo").size() > 0);
+  CHECK(change(s, ALL_OFF) == plain);
+
+  // text and sounds need a restart, the rest of the file works
+  int voices = st.cfg.voice_lines;
+  change(s, "voice_lines=0\nlog_voices=0\nseed=other\nloot=0");
+  CHECK(st.cfg.voice_lines == voices && !st.cfg.log_voices && !st.cfg.loot && st.seed == hash_str("a"));
+  CHECK(read_file(ARB_LOG).find("restart the game for: voice_lines seed") != std::string::npos);
+
+  // a save changed some of it in the meantime
+  CHECK(change(s, "loot=1\n") == full);
+  Ptr list = s.lists[0], box = s.conts[0], npc = s.npcs[15];
+  Ptr first = forms_in(box, CONT_ITEMS)[0];
+  s.w.entry(list, s.caps); // a script adds something
+  Node *n = &at<Node>(box, CONT_ITEMS); // read from the file again: new memory, old value
+  ItemCount *was = (ItemCount*)n->data, *fresh = new ItemCount(*was);
+  { Scene o; int k = 0; for (auto &f : o.w.forms) if (f.first == id_of(box)) fresh->form = forms_in(f.second, CONT_ITEMS)[0]; }
+  s.use();
+  fresh->form = s.w.forms[id_of(fresh->form)];
+  memset(was, 0xDD, sizeof(*was));
+  n->data = fresh;
+  at<float>(npc, NPC_HEIGHT) = 3; // the save's own
+  st.applied_key = "";
+  Ptr orig = fresh->form;
+  change(s, std::string(ALL_OFF) + "x=1");
+  CHECK(forms_in(box, CONT_ITEMS)[0] == orig && at<float>(npc, NPC_HEIGHT) == 3);
+  CHECK(at<uint32_t>(was, 4) == 0xDDDDDDDD); // freed memory was not touched
+  change(s, "loot=1\ny=1");
+  CHECK(forms_in(box, CONT_ITEMS)[0] == first); // same seed, same thing
+  { // everybody else has what they always had
+    Scene o;
+    randomize(o, "", "a");
+    for (size_t i = 0 ; i < s.conts.size() ; i++)
+      for (int k = 0 ; k < 5 ; k++)
+        CHECK(id_of(forms_in(s.conts[i], CONT_ITEMS)[k]) == id_of(forms_in(o.conts[i], CONT_ITEMS)[k]));
+    for (size_t i = 1 ; i < s.lists.size() ; i++)
+      CHECK(id_of(forms_in(s.lists[i], LIST_ENTRIES, true)[0]) == id_of(forms_in(o.lists[i], LIST_ENTRIES, true)[0]));
+  }
+  DeleteFileA(ARB_INI);
+}
+
 void test_running() {
   // the frame hook on a real 'call' in a piece of code: mov ecx, 1; call; ret
   uint8_t *code = (uint8_t*)VirtualAlloc(0, 64, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
@@ -918,6 +1019,14 @@ void test_running() {
   run(100);
   st.cfg.safe_story = 1;
   CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == g1); // doesn't pile up
+  st.cfg.gravity = 0; // off and on again
+  run(20);
+  CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == -68.6f && at<float>(ctrl, CTRL_GRAVITY) == 1);
+  st.cfg.gravity = 1;
+  st.cfg.safe_story = 0;
+  run(20);
+  st.cfg.safe_story = 1;
+  CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == g1);
 
   at<Ptr>(player, REF_CELL) = outside;
   at<void*>(object, OBJECT_WORLD) = phys[1];
@@ -1070,6 +1179,8 @@ int main() {
   test_dump();
   test_child_clothes();
   test_forms();
+  test_reload();
+  test_reload_files();
   test_running();
   test_scenes();
   printf("%d checks, %d failed\n", checks, failed);

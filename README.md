@@ -1,15 +1,21 @@
-# Fallout 3 randomizer (arbidoor)
+# frando3, a Fallout 3 randomizer
 
 A FOSE plugin that randomizes Fallout 3. It started as
-[zlice's door randomizer](https://github.com/zlice/fo3_arbidoor) and now does
-the rest of the game too. Each part has its own toggle in
-[arbidoor.ini](./arbidoor.ini):
+[zlice's door randomizer, arbidoor](https://github.com/zlice/fo3_arbidoor), and now
+does the rest of the game too. All credit for the doors goes to zlice.
+
+Coming from arbidoor: delete `arbidoor.dll`. Your `arbidoor.ini` and
+`arbidoor.seed` are copied to the new names the first time, and `.arb` files are
+still used.
+
+Each part has its own toggle in
+[frando3.ini](./frando3.ini):
 
 | Toggle | What it does |
 |---|---|
 | `safe_story` | for when a scripted scene gets stuck (off by default): dad and other people the story needs keep their size, stats and gear, and gravity is normal until you leave Vault 101 |
 | `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!`, 3 goes to the birthday party (off by default) |
-| `dump_scenes` | writes the scripts of the childhood scenes to `arbidoor_scenes.txt`, for hunting bugs (off by default) |
+| `dump_scenes` | writes the scripts of the childhood scenes to `frando3_scenes.txt`, for hunting bugs. 2 does all quests (off by default) |
 | `doors` | where doors lead, see [Doors](#doors) |
 | `text_names` | names of people, items, places and quests. Things that had the same name still do, so every radroach gets the same new one |
 | `text_dialogue` | subtitles and your answers. Tags like `<Lie.>` stay on their option, `text_tags=1` moves them too |
@@ -31,9 +37,14 @@ the rest of the game too. Each part has its own toggle in
 
 Sizes, gravity and jump height have `_min` and `_max` multipliers.
 
-Everything but doors is decided by `seed` and set up when the game starts, so
-restart after changing something. Same seed, settings and DLCs give the same
-game. The seed in use is in `arbidoor.seed` if you didn't set one.
+Most settings are read again when you load a save. Dialogue and other text from
+the game's files (all `text_` ones but `text_names` and `text_menus`), voice
+lines, sound effects, `seed` and the door areas need a restart of the game.
+What you turn off is put back like it was. Your own SPECIAL and skills are
+changed only once and are part of your save.
+
+Everything but doors is decided by `seed`. Same seed, settings and DLCs give the same
+game. The seed in use is in `frando3.seed` if you didn't set one.
 
 The game's files are never changed. **Make a backup of your saves anyway**, and
 don't load them without the mod afterwards: what is in a container or
@@ -41,7 +52,7 @@ who spawned somewhere is stored in the save once you've been there.
 
 ### If something doesn't work
 
-`arbidoor.log` (next to the Fallout 3 exe) lists what was randomized. If the
+`frando3.log` (next to the Fallout 3 exe) lists what was randomized. If the
 mod finds something in the game that it doesn't expect, it leaves that part
 alone and writes a line with `SKIPPED`. Please add the log to bug reports.
 
@@ -83,9 +94,9 @@ GOG is at this version, Steam requires a downpatch
 
 Assuming you have [FOSE](https://www.nexusmods.com/fallout3/mods/8606) installed.
 
-- Put `arbidoor.dll` in `Fallout 3\Data\fose\plugins`
+- Put `frando3.dll` in `Fallout 3\Data\fose\plugins`
 
-- Put `arbidoor.ini` in `Fallout 3\` (alongside fose_loader and Fallout3 exe files)
+- Put `frando3.ini` in `Fallout 3\` (alongside fose_loader and Fallout3 exe files)
 
 Seed '.arb' files will be in `Fallout 3\` (alongside fose_loader and Fallout 3 exe files)
 
@@ -93,14 +104,14 @@ If this does not seem to work, make sure:
 
 - DLCs you have configured are enabled and active
 
-- fose.log says `arbidoor` was loaded correctly
+- fose.log says `FO3frando3` was loaded correctly
 
 - try to rename `.arb` file and see if a new one works
 
-# Config arbidoor.ini
+# Config frando3.ini
 
 Pretty self explanatory, but some lengthier explanations of
-[arbidoor.ini](./arbidoor.ini)
+[frando3.ini](./frando3.ini)
 
 ### General options
 
@@ -376,5 +387,5 @@ Addresses and layouts of the game's data come from the work of
 # Building
 
 On Linux with `g++-mingw-w64-i686-win32`, from `src/`: the command at the top of
-[arbidoor.cpp](./src/arbidoor.cpp). Tests that don't need the game are in
+[frando3.cpp](./src/frando3.cpp). Tests that don't need the game are in
 [tests/](./tests/test_rando.cpp), they run in wine.

@@ -145,7 +145,7 @@ struct Config {
     doors             = ini.flag("doors", 1);
     safe_story        = ini.flag("safe_story", 0);
     skip_intro        = (int)ini.num("skip_intro", 0, 0, 3);
-    dump_scenes       = ini.flag("dump_scenes", 0);
+    dump_scenes       = (int)ini.num("dump_scenes", 0, 0, 2);
     text_names        = ini.flag("text_names", 1);
     text_dialogue     = ini.flag("text_dialogue", 1);
     text_tags         = ini.flag("text_tags", 0);
@@ -176,6 +176,23 @@ struct Config {
     jump_r          = range(ini, "jump_height", 1.0f, 3.0f, 0.1f, 20.0f);
     npc_size_r      = range(ini, "npc_size", 0.6f, 1.5f, 0.1f, 5.0f);
     creature_size_r = range(ini, "creature_size", 0.4f, 2.0f, 0.1f, 5.0f);
+  }
+
+  // enabled=0 while the game runs
+  void all_off() {
+    safe_story = skip_intro = text_names = text_menus = gravity = weather = jump_height = npc_size = creature_size
+      = npc_special = npc_skills = player_special = player_skills = enemy_types = npc_weapons = npc_armor = loot = 0;
+  }
+
+  // everything that changes loaded game data, to see if there's something to do
+  std::string forms_key() const {
+    std::string k;
+    for (int v : { safe_story, text_names, text_menus, weather, jump_height, npc_size, creature_size, npc_special,
+                   npc_skills, enemy_types, npc_weapons, npc_armor, loot })
+      k += std::to_string(v) + " ";
+    for (const Range &r : { jump_r, npc_size_r, creature_size_r })
+      k += std::to_string(r.lo) + " " + std::to_string(r.hi) + " ";
+    return k;
   }
 
   static Range range(const Ini &ini, const char *name, float lo, float hi, float min, float max) {

@@ -11,9 +11,15 @@
 
 namespace rando {
 
-#define ARB_LOG  "arbidoor.log"
-#define ARB_INI  "arbidoor.ini"
-#define ARB_SEED "arbidoor.seed"
+// what FOSE gets to see, and how copies of this mod find each other
+#define MOD_NAME "FO3frando3"
+
+#define ARB_LOG  "frando3.log"
+#define ARB_INI  "frando3.ini"
+#define ARB_SEED "frando3.seed"
+// from when it was still called arbidoor
+#define OLD_INI  "arbidoor.ini"
+#define OLD_SEED "arbidoor.seed"
 
 inline void write_file(const char *name, const char *text, DWORD how) {
   HANDLE f = CreateFileA(name, how == OPEN_ALWAYS ? FILE_APPEND_DATA : GENERIC_WRITE,
@@ -39,7 +45,7 @@ inline std::string read_file(const char *name) {
   return s;
 }
 
-// everything the randomizer does or refuses to do ends up in arbidoor.log
+// everything the randomizer does or refuses to do ends up in frando3.log
 inline void log(const char *fmt, ...) {
   char buf[600];
   va_list ap;
@@ -68,9 +74,15 @@ inline std::string other_copies() {
   HANDLE h = FindFirstFileA((dir + "*.dll").c_str(), &f);
   if (h == INVALID_HANDLE_VALUE)
     return "";
+  // the names versions gave themselves, see FOSEPlugin_Query. the old one is in
+  // two parts so an old version doesn't find it here and ask to delete this one
+  std::string old = "FO3arbi";
+  old += "door";
   do {
-    // the name every version gives itself, see FOSEPlugin_Query
-    if (lower(f.cFileName) != own && read_file((dir + f.cFileName).c_str()).find("FO3arbidoor") != std::string::npos)
+    if (lower(f.cFileName) == own)
+      continue;
+    std::string dll = read_file((dir + f.cFileName).c_str());
+    if (dll.find(MOD_NAME) != std::string::npos || dll.find(old) != std::string::npos)
       found += (found.empty() ? "" : ", ") + std::string(f.cFileName);
   } while (FindNextFileA(h, &f));
   FindClose(h);

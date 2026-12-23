@@ -1,6 +1,6 @@
 // dump_scenes=1 writes how the childhood scenes work (their quests, scripts,
 // packages, dialogue results and named things in vault 101) from your own
-// Fallout3.esm to arbidoor_scenes.txt. for finding out why a scene gets stuck
+// Fallout3.esm to frando3_scenes.txt. for finding out why a scene gets stuck
 #pragma once
 
 #include <set>
@@ -9,7 +9,7 @@
 
 namespace rando {
 
-#define ARB_SCENES "arbidoor_scenes.txt"
+#define ARB_SCENES "frando3_scenes.txt"
 
 struct SubRec { std::string type, data; };
 
@@ -38,6 +38,7 @@ inline std::vector<SubRec> sub_records(const char *b, uint32_t len) {
 }
 
 struct SceneDump {
+  bool all = false; // every quest, not just the childhood
   std::string out;
   std::set<uint32_t> quests; // the childhood ones
   std::set<uint32_t> scripts; // that have to do with them
@@ -83,11 +84,32 @@ struct SceneDump {
     }
   }
 
+  static bool wanted(const char *h) {
+    for (const char *t : { "QUST", "SCPT", "PACK", "INFO", "CELL", "REFR", "ACHR", "ACRE" })
+      if (!memcmp(h, t, 4))
+        return !(rd32(h + 8) & 0x00040000); // not compressed
+    return false;
+  }
+
   // 'vault': inside of a vault 101 cell
   void record(const char *h, const char *b, uint32_t len, bool &vault) {
     std::string type(h, 4);
-    if (rd32(h + 8) & 0x00040000) // compressed
+    if (all) {
+      std::vector<SubRec> subs = sub_records(b, len);
+      if (type == "INFO") { // what it does, not what is said
+        bool does = false;
+        for (const SubRec &s : subs)
+          does = does || (s.type == "SCTX" && !trim(s.data.c_str()).empty());
+        if (!does)
+          return;
+        subs.erase(std::remove_if(subs.begin(), subs.end(), [](const SubRec &s) {
+          return s.type != "QSTI" && s.type != "SCTX" && s.type != "SCRO" && s.type != "DATA" && s.type != "CTDA";
+        }), subs.end());
+      } else if (find(subs, "EDID").empty()) // scripts can't use what has no name
+        return;
+      print(h, subs);
       return;
+    }
     bool scene = type == "QUST" || type == "SCPT" || type == "PACK" || type == "INFO";
     bool placed = type == "REFR" || type == "ACHR" || type == "ACRE";
     if (!scene && type != "CELL" && !(placed && vault))
@@ -117,26 +139,38 @@ struct SceneDump {
       print(h, subs);
   }
 
-  void group(const char *b, uint32_t pos, uint32_t end, bool &vault) {
+  // reads bit by bit, the outside world alone is over 100 MB
+  bool group(Source &src, uint32_t pos, uint32_t end, bool &vault) {
+    char h[24];
+    std::vector<char> b;
     while (pos + 24 <= end) {
-      uint32_t size = rd32(b + pos + 4);
-      if (!memcmp(b + pos, "GRUP", 4)) {
-        if (size < 24 || size > end - pos)
-          return;
-        group(b, pos + 24, pos + size, vault);
+      if (!src.read(pos, h, 24))
+        return false;
+      uint32_t size = rd32(h + 4);
+      if (!memcmp(h, "GRUP", 4)) {
+        if (size < 24 || size > end - pos || !group(src, pos + 24, pos + size, vault))
+          return false;
         pos += size;
       } else {
         if (size > end - pos - 24)
-          return;
-        record(b + pos, b + pos + 24, size, vault);
+          return false;
+        if (wanted(h) && size) {
+          b.resize(size);
+          if (!src.read(pos + 24, b.data(), size))
+            return false;
+          record(h, b.data(), size, vault);
+        }
         pos += 24 + size;
       }
     }
+    return true;
   }
 
   bool read(Source &src) {
     // quests first, the others are found through them
-    for (const char *want : { "QUST", "SCPT", "PACK", "DIAL", "CELL" }) {
+    for (const char *want : { "QUST", "SCPT", "PACK", "DIAL", "CELL", "WRLD" }) {
+      if (!all && !memcmp(want, "WRLD", 4))
+        continue;
       char h[24];
       if (!src.read(0, h, 24) || memcmp(h, "TES4", 4))
         return false;
@@ -147,13 +181,9 @@ struct SceneDump {
         uint32_t size = rd32(h + 4);
         if (size < 24 || size > end - pos)
           return false;
-        if (!memcmp(h + 8, want, 4)) {
-          std::vector<char> b(size);
-          if (!src.read((uint32_t)pos, b.data(), size))
-            return false;
-          bool vault = false;
-          group(b.data(), 24, size, vault);
-        }
+        bool vault = false;
+        if (!memcmp(h + 8, want, 4) && !group(src, (uint32_t)pos + 24, (uint32_t)pos + size, vault))
+          return false;
         pos += size;
       }
     }
@@ -168,10 +198,26 @@ struct PlainFile : Source {
   ~PlainFile() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
   uint32_t size() { return GetFileSize(h, 0); }
   bool read(uint32_t off, void *buf, uint32_t len) {
+    if (len > 65536)
+      return fetch(off, buf, len) == len;
+    if (off < at_ || (uint64_t)off + len > (uint64_t)at_ + have) { // many small reads in a row
+      cache.resize(1 << 20);
+      at_ = off;
+      have = fetch(off, &cache[0], cache.size());
+    }
+    if (len > have)
+      return false;
+    memcpy(buf, &cache[off - at_], len);
+    return true;
+  }
+private:
+  std::string cache;
+  uint32_t at_ = 0, have = 0;
+  uint32_t fetch(uint32_t off, void *buf, uint32_t len) {
     LARGE_INTEGER to;
     DWORD n = 0;
     to.QuadPart = off;
-    return SetFilePointerEx(h, to, 0, FILE_BEGIN) && ReadFile(h, buf, len, &n, 0) && n == len;
+    return SetFilePointerEx(h, to, 0, FILE_BEGIN) && ReadFile(h, buf, len, &n, 0) ? n : 0;
   }
 };
 
@@ -206,15 +252,24 @@ inline std::set<uint32_t> child_clothes(Source &src) {
   return ids;
 }
 
-inline void dump_scenes(const char *esm) {
-  PlainFile src(esm);
-  SceneDump d;
-  if (src.h == INVALID_HANDLE_VALUE || !d.read(src)) {
-    log("SKIPPED dump_scenes: can't read %s", esm);
-    return;
+// how: 1 the childhood, 2 all quests of the game and its dlcs
+inline void dump_scenes(int how) {
+  std::string out;
+  for (const char *name : { "Fallout3", "Anchorage", "ThePitt", "BrokenSteel", "PointLookout", "Zeta" }) {
+    std::string esm = std::string("Data\\") + name + ".esm";
+    PlainFile src(esm.c_str());
+    SceneDump d;
+    d.all = how == 2;
+    if (src.h != INVALID_HANDLE_VALUE) {
+      if (!d.read(src))
+        log("SKIPPED part of dump_scenes: can't read all of %s", esm.c_str());
+      out += "######## " + std::string(name) + ".esm\n" + d.out;
+    }
+    if (how != 2)
+      break;
   }
-  write_file(ARB_SCENES, d.out.c_str(), CREATE_ALWAYS);
-  log("dump_scenes: wrote %u bytes to %s", d.out.size(), ARB_SCENES);
+  write_file(ARB_SCENES, out.c_str(), CREATE_ALWAYS);
+  log("dump_scenes: wrote %u bytes to %s", out.size(), ARB_SCENES);
 }
 
 } // namespace rando

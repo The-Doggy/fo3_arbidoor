@@ -1,4 +1,4 @@
-// puts the categories together. arbidoor.cpp calls these.
+// puts the categories together. frando3.cpp calls these.
 #pragma once
 
 #include <ctime>
@@ -18,6 +18,11 @@ struct {
   bool own_seed = false;  // seed= is set in the .ini
   bool active = false;    // right game version and enabled
   bool applied = false;   // forms are done
+  bool no_data = false;   // or can't be
+  std::string applied_key; // the settings they were done with
+  Plan plan;
+  bool played = false;    // there was a player in the world
+  std::string ini_text;
   uint32_t stage_next = 0;
   std::set<uint32_t> kid_clothes;
   uint32_t frame_next = 0, forms_seen = 0, ticks = 0;
@@ -41,23 +46,36 @@ inline void pick_seed(const Ini &ini) {
   st.seed = hash_str(st.seed_text.c_str());
 }
 
+// can be called again after settings change
 inline void apply_forms() {
-  if (st.applied || !st.active)
+  const Config &c = st.cfg;
+  std::string key = c.forms_key();
+  if (!st.active || st.no_data || (st.applied && key == st.applied_key))
     return;
   Forms f;
   if (!collect(f)) {
     if (form_map())
-      st.applied = true; // no point in trying again
+      st.no_data = st.applied = true; // no point in trying again
     log("SKIPPED game data: not found");
     return;
   }
+  if (!st.applied) { // everything is still like it came from the files
+    st.plan = Plan();
+    changes.clear();
+    moved_weather.from.clear();
+    st.plan.entry = entry_form_offset(f);
+    plan_items(f, st.plan, st.kid_clothes);
+    plan_enemies(f, st.plan);
+    plan_names(f, st.plan);
+  } else
+    undo_changes(f, st.plan.entry);
   st.applied = true;
-  const Config &c = st.cfg;
+  st.applied_key = key;
   // items need the names, so names go last
   if (c.loot || c.npc_weapons || c.npc_armor)
-    shuffle_items(f, c, st.seed, st.kid_clothes);
+    shuffle_items(f, st.plan, c, st.seed);
   if (c.enemy_types)
-    shuffle_enemies(f, st.seed);
+    shuffle_enemies(f, st.plan, st.seed);
   if (c.npc_size || c.creature_size || c.npc_special || c.npc_skills)
     change_actors(f, c, st.seed);
   if (c.weather)
@@ -65,9 +83,60 @@ inline void apply_forms() {
   if (c.jump_height)
     change_jump(c, st.seed);
   if (c.text_names)
-    shuffle_names(f, st.seed);
+    shuffle_names(f, st.plan, st.seed);
   if (c.text_menus)
     shuffle_menus(st.seed);
+}
+
+inline std::string not_on(const Ini &ini) { // so a log says what it was made with
+  std::string set;
+  for (auto &i : ini.vals)
+    if (i.first != "seed" && i.second != "1" && i.first.find("_enabled") == std::string::npos)
+      set += " " + i.first + "=" + i.second;
+  return set;
+}
+
+// the game reads text and sounds when it starts, those can't change later
+static const struct { const char *name; int Config::*value; } restart_only[] = {
+  { "text_dialogue", &Config::text_dialogue }, { "text_tags", &Config::text_tags },
+  { "text_documents", &Config::text_documents }, { "text_quests", &Config::text_quests },
+  { "text_descriptions", &Config::text_descriptions }, { "text_choices", &Config::text_choices },
+  { "text_terminals", &Config::text_terminals }, { "voice_lines", &Config::voice_lines },
+  { "voice_keep_speaker", &Config::voice_keep_speaker }, { "sound_effects", &Config::sound_effects },
+  { "dump_scenes", &Config::dump_scenes },
+};
+
+// look at the .ini again. if it's gone or being written right now, keep what we have
+inline void reload_settings() {
+  if (!st.active)
+    return;
+  std::string text = read_file(ARB_INI);
+  if (text == st.ini_text)
+    return;
+  Ini ini;
+  ini.parse(text);
+  if (ini.vals.empty()) {
+    log(ARB_INI " is missing or empty, keeping the settings");
+    return;
+  }
+  st.ini_text = text;
+  Config c;
+  c.read(ini);
+  if (!c.enabled)
+    c.all_off();
+  log("new settings: enabled=%d, everything on but:%s", c.enabled, not_on(ini).c_str());
+  std::string later;
+  for (auto &r : restart_only)
+    if (c.*r.value != st.cfg.*r.value) {
+      later += std::string(" ") + r.name;
+      c.*r.value = st.cfg.*r.value;
+    }
+  if (!ini.str("seed").empty() && ini.str("seed") != st.seed_text)
+    later += " seed";
+  if (!later.empty())
+    log("restart the game for:%s", later.c_str());
+  st.cfg = c;
+  fh.cfg.log_voices = c.log_voices;
 }
 
 inline void tick() {
@@ -87,15 +156,23 @@ inline void tick() {
   if (st.ticks % 10)
     return;
   Ptr p = player_in_cell();
-  if (!p)
+  if (!p) {
+    // still in the first main menu, so a new game can have new settings too
+    if (!st.played && st.ticks % 60 == 0) {
+      reload_settings();
+      apply_forms();
+    }
     return;
+  }
+  st.played = true;
   if (at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
     pl.been_outside = true;
   else if (!pl.been_outside)
     watch_scenes(st.cfg.skip_intro);
   // the scenes in vault 101 were made for normal gravity
-  if (st.cfg.gravity && (pl.been_outside || !st.cfg.safe_story))
-    change_gravity(p, st.cfg, st.seed);
+  bool on = st.cfg.gravity && (pl.been_outside || !st.cfg.safe_story);
+  if (on || pl.base_gravity != 0) // it was on before, so put it back
+    change_gravity(p, st.cfg, st.seed, on);
   if ((st.cfg.player_special || st.cfg.player_skills) && st.save && !pl.stats_done
       && at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
     change_player_stats(p, st.cfg, st.seed);
@@ -136,7 +213,7 @@ void on_new_game(void*) {
   pl.stats_done = pl.been_outside = false;
 } // also for saves from before the mod
 
-// ---- called from arbidoor.cpp ----
+// ---- called from frando3.cpp ----
 
 // at plugin load, before the game opens its files
 // false if the mod should not run at all
@@ -144,21 +221,23 @@ inline bool start(const FOSEInterface *fose, int version) {
   write_file(ARB_LOG, "", CREATE_ALWAYS);
   std::string others = other_copies();
   if (!others.empty()) {
-    log("SKIPPED everything: there is another arbidoor in the same folder: %s", others.c_str());
-    MessageBoxA(0, ("There is more than one arbidoor in Data\\fose\\plugins.\n\nClose the game and delete: " + others).c_str(),
-                "arbidoor", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    log("SKIPPED everything: there is another copy of this mod in the same folder: %s", others.c_str());
+    MessageBoxA(0, ("There is more than one copy of this mod in Data\\fose\\plugins. It used to be called arbidoor.\n\nClose the game and delete: " + others).c_str(),
+                "frando3", MB_OK | MB_ICONWARNING | MB_TOPMOST);
     return false;
   }
+  // keep the settings and seed from before the new name, if there are no new ones
+  if (CopyFileA(OLD_INI, ARB_INI, TRUE))
+    log("copied your settings from " OLD_INI " to " ARB_INI);
+  if (CopyFileA(OLD_SEED, ARB_SEED, TRUE))
+    log("copied your seed from " OLD_SEED " to " ARB_SEED);
   Ini ini;
-  ini.parse(read_file(ARB_INI));
+  st.ini_text = read_file(ARB_INI);
+  ini.parse(st.ini_text);
   st.cfg.read(ini);
   pick_seed(ini);
-  log("arbidoor %d, seed %s, game %08X, fose %08X", version, st.seed_text.c_str(), fose->runtimeVersion, fose->foseVersion);
-  std::string set; // so a log says what it was made with
-  for (auto &i : ini.vals)
-    if (i.first != "seed" && i.second != "1" && i.first.find("_enabled") == std::string::npos)
-      set += " " + i.first + "=" + i.second;
-  log("safe_story=%d, everything on but:%s", st.cfg.safe_story, set.c_str());
+  log("frando3 %d, seed %s, game %08X, fose %08X", version, st.seed_text.c_str(), fose->runtimeVersion, fose->foseVersion);
+  log("safe_story=%d, everything on but:%s", st.cfg.safe_story, not_on(ini).c_str());
   if (!st.cfg.enabled) {
     log("enabled=0, nothing to do");
     return true;
@@ -169,8 +248,8 @@ inline bool start(const FOSEInterface *fose, int version) {
   }
   st.active = true;
   if (st.cfg.dump_scenes)
-    dump_scenes("Data\\Fallout3.esm");
-  if (st.cfg.npc_armor || st.cfg.loot) {
+    dump_scenes(st.cfg.dump_scenes);
+  {
     PlainFile esm("Data\\Fallout3.esm");
     if (esm.h != INVALID_HANDLE_VALUE)
       st.kid_clothes = child_clothes(esm);
@@ -180,21 +259,22 @@ inline bool start(const FOSEInterface *fose, int version) {
   st.stage_next = hook_call(addr.stage_call, addr.stage_fn, (uint32_t)stage_hook, "logging quest stages");
   st.frame_next = hook_call(addr.frame_call, addr.frame_fn, (uint32_t)frame_hook, "gravity, player stats and new games");
 
-  if (st.cfg.player_special || st.cfg.player_skills || st.cfg.gravity) {
-    fose->SetOpcodeBase(0x3AB0); // we have no commands, but saves are tagged with it
-    uint32_t me = fose->GetPluginHandle();
-    st.save = (const FOSESerializationInterface*)fose->QueryInterface(kInterface_Serialization);
-    if (st.save) {
-      st.save->SetSaveCallback(me, on_save);
-      st.save->SetLoadCallback(me, on_load);
-      st.save->SetNewGameCallback(me, on_new_game);
-    } else
-      log("SKIPPED player stats and remembering you left the vault: can't store things in saves");
-  }
+  fose->SetOpcodeBase(0x3AB0); // we have no commands, but saves are tagged with it
+  uint32_t me = fose->GetPluginHandle();
+  st.save = (const FOSESerializationInterface*)fose->QueryInterface(kInterface_Serialization);
+  if (st.save) {
+    st.save->SetSaveCallback(me, on_save);
+    st.save->SetLoadCallback(me, on_load);
+    st.save->SetNewGameCallback(me, on_new_game);
+  } else
+    log("SKIPPED player stats and remembering you left the vault: can't store things in saves");
   return true;
 }
 
 // right before a save is loaded
-inline void before_load() { apply_forms(); }
+inline void before_load() {
+  reload_settings();
+  apply_forms();
+}
 
 } // namespace rando

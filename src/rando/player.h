@@ -10,6 +10,7 @@ struct Player {
   bool been_outside = false; // same
   float base_gravity = 0;
   uint32_t area = 0;
+  float mult = 0;
   bool gravity_logged = false;
 } pl;
 
@@ -96,7 +97,8 @@ inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
 }
 
 // every interior and every world map has its own gravity
-inline void change_gravity(Ptr p, const Config &c, uint64_t seed) {
+// 'on' = false: back to normal
+inline void change_gravity(Ptr p, const Config &c, uint64_t seed, bool on = true) {
   Ptr proc = at<Ptr>(p, ACTOR_PROCESS);
   if (!readable(proc, 0x30) || at<uint32_t>(proc, PROCESS_LEVEL) > 1)
     return;
@@ -131,12 +133,13 @@ inline void change_gravity(Ptr p, const Config &c, uint64_t seed) {
   uint32_t area = at<uint32_t>(space ? space : cell, F_ID);
   char stream[32];
   snprintf(stream, sizeof(stream), "gravity%08X", area);
-  float mult = Rng(seed, stream).real(c.gravity_r.lo, c.gravity_r.hi);
+  float mult = on ? Rng(seed, stream).real(c.gravity_r.lo, c.gravity_r.hi) : 1;
   g[2] = pl.base_gravity * mult; // things
   own = mult;                    // you
-  if (area != pl.area)
+  if (area != pl.area || mult != pl.mult)
     log("gravity: x%.2f in %08X (normal is %.2f)", mult, area, pl.base_gravity);
   pl.area = area;
+  pl.mult = mult;
 }
 
 } // namespace rando
