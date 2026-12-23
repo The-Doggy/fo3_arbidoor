@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <set>
 #include "core.h"
 
 namespace rando {
@@ -262,7 +263,7 @@ inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_fold
 
 // ---- game data (.esm/.esp) ----
 
-enum TextKind { TEXT_LINE, TEXT_PROMPT, TEXT_DOCUMENT, TEXT_QUEST, TEXT_DESC, TEXT_KINDS };
+enum TextKind { TEXT_LINE, TEXT_PROMPT, TEXT_DOCUMENT, TEXT_QUEST, TEXT_DESC, TEXT_CHOICE, TEXT_TERMINAL, TEXT_KINDS };
 
 struct TextSpot {
   uint32_t off;
@@ -271,6 +272,7 @@ struct TextSpot {
   // for all three
   std::string head, tail;
   uint32_t len;
+  uint32_t box = 0; // choices you see together have the same one
   TextSpot(uint32_t o, const std::string &t) : off(o), text(t), len((uint32_t)t.size()) {}
 };
 typedef std::vector<TextSpot> TextSpots[TEXT_KINDS];
@@ -284,6 +286,26 @@ inline bool is_plain_text(const char *s, uint32_t len, bool tags) {
         || (s[i] == '<' && (!tags || !memchr(s + i, '>', len - i))))
       return false;
   return !is_internal(std::string(s, len - 1));
+}
+
+// buttons that you need to get around: ok, [Exit], Go back., Return to main menu
+inline bool is_control(const std::string &text) {
+  std::string s;
+  for (char c : lower(text))
+    if ((c >= 'a' && c <= 'z') || (c == ' ' && !s.empty() && s.back() != ' ') || (uint8_t)c >= 0x80)
+      s += c;
+  s = trim(s);
+  static const char *const exact[] = { "yes", "no", "ok", "okay", "done", "finished", "finish", "continue", "accept", "decline",
+                                       "next", "previous", "more", "nevermind", "never mind", "do nothing" };
+  static const char *const first[] = { "exit", "back", "go back", "return", "cancel", "quit", "close", "leave", "log out",
+                                       "log off", "logout", "logoff" };
+  for (const char *c : exact)
+    if (s == c)
+      return true;
+  for (const char *c : first)
+    if (s.size() <= 24 && s.compare(0, strlen(c), c) == 0 && (s.size() == strlen(c) || s[strlen(c)] == ' '))
+      return true;
+  return false;
 }
 
 // "I'm sick. <Lie.>" -> words and tag. text that's nothing but a tag stays whole
@@ -354,10 +376,17 @@ inline void read_record(const char *type, const char *b, uint32_t len, uint32_t 
       kind = TEXT_QUEST;
     else if (is("PERK", "DESC") || is("LSCR", "DESC") || is("MESG", "DESC") || is("AVIF", "DESC"))
       kind = TEXT_DESC;
-    bool speech = kind == TEXT_LINE || kind == TEXT_PROMPT;
+    else if (is("MESG", "ITXT")) // the buttons of a message box, like the G.O.A.T. answers
+      kind = TEXT_CHOICE;
+    else if (is("TERM", "ITXT"))
+      kind = TEXT_TERMINAL;
+    bool choice = kind == TEXT_CHOICE || kind == TEXT_TERMINAL,
+         speech = kind == TEXT_LINE || kind == TEXT_PROMPT || choice;
     if (kind >= 0 && is_plain_text(b + pos, size, speech)) {
       TextSpot t(base + pos, std::string(b + pos, size - 1));
-      (is_topic ? topic : spots[kind]).push_back(t);
+      t.box = choice ? base : 0;
+      if (!choice || !is_control(t.text))
+        (is_topic ? topic : spots[kind]).push_back(t);
     }
     pos += size;
   }
@@ -410,7 +439,7 @@ inline bool read_esm(Source &src, TextSpots &spots, bool move_tags = false) {
     pos += size;
   }
   if (!move_tags)
-    for (int k : { TEXT_LINE, TEXT_PROMPT })
+    for (int k : { TEXT_LINE, TEXT_PROMPT, TEXT_CHOICE, TEXT_TERMINAL })
       for (TextSpot &t : spots[k])
         split_tags(t);
   return true;
@@ -421,6 +450,7 @@ inline int shuffle_text(std::vector<TextSpot> &spots, Rng rng, Overlay &out) {
   std::stable_sort(spots.begin(), spots.end(),
                    [](const TextSpot &a, const TextSpot &b) { return a.text.size() < b.text.size(); });
   int changed = 0;
+  std::set<std::pair<uint32_t, std::string> > used; // no box with the same choice twice
   size_t lo = 0, hi = 0;
   for (size_t i = 0 ; i < spots.size() ; i++) {
     size_t len = spots[i].text.size();
@@ -431,8 +461,11 @@ inline int shuffle_text(std::vector<TextSpot> &spots, Rng rng, Overlay &out) {
     // long ones may have nothing near their length
     size_t from = hi - lo >= 20 ? lo : hi > 20 ? hi - 20 : 0;
     std::string text;
-    for (int tries = 0 ; tries < 5 && (tries == 0 || text == spots[i].text) ; tries++)
+    for (int tries = 0 ; tries < (spots[i].box ? 20 : 5)
+                         && (tries == 0 || text == spots[i].text || used.count({ spots[i].box, text })) ; tries++)
       text = spots[from + rng.below((uint32_t)(hi - from))].text;
+    if (spots[i].box)
+      used.insert({ spots[i].box, text });
     if (text == spots[i].text)
       continue;
     text = spots[i].head + text + spots[i].tail;

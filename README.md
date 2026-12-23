@@ -14,6 +14,8 @@ the rest of the game too. Each part has its own toggle in
 | `text_names` | names of people, items, places and quests |
 | `text_dialogue` | subtitles and your answers. Tags like `<Lie.>` stay on their option, `text_tags=1` moves them too |
 | `text_documents`, `text_quests`, `text_descriptions` | notes, books, terminals; objectives; perks, messages, loading screens |
+| `text_choices` | choices in message boxes, like the G.O.A.T. answers. What they do stays the same, and buttons like yes, no and cancel are left alone |
+| `text_terminals` | what you can pick in terminals |
 | `text_menus` | buttons and menus (off by default) |
 | `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice, unless they have no other line of that length |
 | `sound_effects` | all other sounds (off by default) |

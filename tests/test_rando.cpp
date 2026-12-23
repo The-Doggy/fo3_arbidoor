@@ -188,7 +188,7 @@ std::string make_esm() {
   infos += rec("INFO", sub("NAM1", zs("I'm compressed, keep me")), 0x00040000);
   for (int i = 0 ; i < 50 ; i++) {
     std::string body(70000 + i, 'a' + i % 26); // > 64k needs XXXX
-    terms += rec("TERM", sub("EDID", zs("term")) + "XXXX" + u16(4) + u32(body.size() + 1) + "DESC" + u16(0) + zs(body) + sub("ITXT", zs("Open door")));
+    terms += rec("TERM", sub("EDID", zs("term")) + "XXXX" + u16(4) + u32(body.size() + 1) + "DESC" + u16(0) + zs(body) + sub("ITXT", zs("Open door " + std::to_string(i))));
     notes += rec("NOTE", sub("DATA", std::string(1, i % 2 ? 1 : 3)) + sub("TNAM", i % 2 ? zs("Dear diary " + std::to_string(i)) : "\x01\x02\x03" + std::string(1, 0)));
     quests += rec("QUST", sub("EDID", zs("MQ" + std::to_string(10 + i))) + sub("NNAM", zs("Find thing " + std::to_string(10 + i))));
   }
@@ -288,6 +288,48 @@ void test_tags() {
     }
   }
   CHECK(gone > 100);
+}
+
+void test_choices() {
+  for (const char *s : { "Yes", "OK", "[Exit]", "Go back.", "Return to Main Menu", "Cancel", "Leave it alone.", "Never mind.", "> Back" })
+    CHECK(is_control(s));
+  for (const char *s : { "Backflip", "\"Yeah? Up yours too, buddy!\"", "Yes, blow it up", "Leave him there and tell everyone about it", "Open door", "" })
+    CHECK(!is_control(s));
+  std::string mesg, term;
+  for (int i = 0 ; i < 10 ; i++) {
+    std::string box = sub("EDID", zs("GOAT")) + sub("DESC", zs("Question")) + sub("DNAM", u32(1)), t = sub("DESC", zs("Welcome"));
+    for (int j = 0 ; j < 4 ; j++) {
+      box += sub("ITXT", zs("Answer " + std::to_string(i) + std::to_string(j) + std::string(20 + i * j, 'a'))) + sub("CTDA", "condition");
+      t += sub("ITXT", zs("Term " + std::to_string(i) + std::to_string(j) + std::string(i + j, 't'))) + sub("ANAM", "x");
+    }
+    mesg += rec("MESG", box + sub("ITXT", zs("Cancel")));
+    term += rec("TERM", t + sub("ITXT", zs("Exit")));
+  }
+  MemSource src;
+  src.s = rec("TES4", sub("HEDR", "123456789012")) + group("MESG", mesg) + group("TERM", term);
+  for (int seed = 0 ; seed < 50 ; seed++) {
+    TextSpots a, b;
+    CHECK(read_esm(src, a) && a[TEXT_CHOICE].size() == 40 && a[TEXT_TERMINAL].size() == 40);
+    Overlay o;
+    TextSpots work;
+    read_esm(src, work);
+    CHECK(shuffle_text(work[TEXT_CHOICE], Rng(seed, "c"), o) > 36);
+    CHECK(shuffle_text(work[TEXT_TERMINAL], Rng(seed, "t"), o) > 34);
+    o.finish();
+    MemSource now;
+    now.s = src.s;
+    o.apply(0, &now.s[0], now.s.size());
+    CHECK(read_esm(now, b) && b[TEXT_CHOICE].size() == 40 && b[TEXT_TERMINAL].size() == 40);
+    for (int k : { TEXT_CHOICE, TEXT_TERMINAL }) {
+      std::set<std::string> seen;
+      for (size_t i = 0 ; i < 40 ; i++) {
+        if (i % 4 == 0)
+          seen.clear();
+        CHECK(b[k][i].off == a[k][i].off && b[k][i].text.find(k == TEXT_CHOICE ? "Answer" : "Term") == 0);
+        CHECK(a[k][i].text.size() < (k == TEXT_CHOICE ? 32u : 10u) || seen.insert(trim(b[k][i].text)).second); // the shortest have little choice
+      }
+    }
+  }
 }
 
 void test_few_lines() { // people who have no other line of the same length
@@ -1010,6 +1052,7 @@ int main() {
   test_files();
   test_few_lines();
   test_tags();
+  test_choices();
   test_dump();
   test_child_clothes();
   test_forms();

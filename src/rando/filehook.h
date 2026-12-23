@@ -46,7 +46,8 @@ inline Overlay *build_overlay(const std::string &path) {
   bool bsa = path.compare(path.size() - 4, 4, ".bsa") == 0;
   const Config &c = fh.cfg;
   if (bsa ? !(c.voice_lines || c.sound_effects)
-          : !(c.text_dialogue || c.text_documents || c.text_quests || c.text_descriptions))
+          : !(c.text_dialogue || c.text_documents || c.text_quests || c.text_descriptions
+              || c.text_choices || c.text_terminals))
     return 0;
 
   HandleSource src(path.c_str());
@@ -62,8 +63,9 @@ inline Overlay *build_overlay(const std::string &path) {
       sounds = shuffle_sounds(src, "sound\\fx\\", false, false, Rng(fh.seed, ("fx" + name).c_str()), *o);
   } else {
     TextSpots spots;
-    const int on[TEXT_KINDS] = { c.text_dialogue, c.text_dialogue, c.text_documents, c.text_quests, c.text_descriptions };
-    static const char *const stream[TEXT_KINDS] = { "line", "prompt", "document", "quest", "desc" };
+    const int on[TEXT_KINDS] = { c.text_dialogue, c.text_dialogue, c.text_documents, c.text_quests, c.text_descriptions,
+                                   c.text_choices, c.text_terminals };
+    static const char *const stream[TEXT_KINDS] = { "line", "prompt", "document", "quest", "desc", "choice", "terminal" };
     if (read_esm(src, spots, c.text_tags))
       for (int k = 0 ; k < TEXT_KINDS ; k++)
         if (on[k])
