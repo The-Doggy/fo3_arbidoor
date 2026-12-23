@@ -35,7 +35,9 @@ inline bool collect(Forms &f) {
   for (uint32_t b = 0 ; b < m->nbuckets ; b++)
     for (MapEntry *e = m->buckets[b] ; e ; e = e->next) {
       Ptr p = (Ptr)e->data;
-      if (!p)
+      // FFxxxxxx are made while playing. loading a save deletes them, so
+      // nothing may point at them, and they differ from run to run
+      if (!p || e->key >> 24 == 0xFF)
         continue;
       if (at<uint32_t>(p, F_ID) != e->key) {
         if (++odd > 1000) { // not the map we think it is

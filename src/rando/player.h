@@ -22,9 +22,25 @@ inline Ptr player_in_cell() {
   return readable(cell, CELL_WORLD + 4) && at<uint8_t>(cell, F_TYPE) == T_CELL ? p : 0;
 }
 
+// "" if there is none
+inline std::string character_name() {
+  Ptr p = readable((void*)addr.player, 4) ? *(Ptr*)addr.player : 0;
+  Ptr base = readable(p, REF_BASE + 4) ? at<Ptr>(p, REF_BASE) : 0;
+  if (!readable(base, name_at(T_NPC) + sizeof(GameStr)))
+    return "";
+  const GameStr &s = at<GameStr>(base, name_at(T_NPC));
+  std::string name;
+  while (readable(s.data + name.size(), 1) && s.data[name.size()] && name.size() < 100)
+    name += s.data[name.size()];
+  return name;
+}
+
 // spreads the points you have over other stats. runs once per character, the
 // first time you're outside: by then vault 101 is done setting them.
-// SPECIAL keeps its total, skills trade places. so it works for old saves too
+// SPECIAL keeps its total, skills trade places. so it works for old saves too.
+// Variable10 is one of the game's spare values for scripts. it marks who had
+// their turn and is in the save itself, as older FOSE versions don't keep ours
+enum { STATS_MARK = 4711 };
 inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
   void *owner = p + ACTOR_VALUES;
   uint32_t get_at = at<uint32_t>(at<void*>(owner, 0), VT_BASE_VALUE),
@@ -36,6 +52,11 @@ inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
   }
   auto get = (float (__thiscall*)(void*, uint32_t))get_at;
   auto set = (void (__thiscall*)(void*, uint32_t, float))set_at;
+
+  if (get(owner, AV_VARIABLE10) == STATS_MARK) {
+    pl.stats_done = true;
+    return;
+  }
 
   int special[SPECIAL_COUNT], total = 0;
   std::vector<float> skills;
@@ -68,6 +89,7 @@ inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
     for (int i = 0 ; i < SKILL_COUNT ; i++)
       set(p, AV_BARTER + i, skills[i]);
   }
+  set(p, AV_VARIABLE10, STATS_MARK);
   pl.stats_done = true;
   log("player stats: SPECIAL %d %d %d %d %d %d %d", special[0], special[1], special[2],
       special[3], special[4], special[5], special[6]);

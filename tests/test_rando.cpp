@@ -599,6 +599,16 @@ void test_forms() {
   CHECK(at<float>(all.dad, NPC_HEIGHT) >= 0.85f && at<float>(all.dad, NPC_HEIGHT) <= 1.1f);
   CHECK(at<float>(all.dad, NPC_HEIGHT) != 1 && at<uint8_t>(all.npcs[0], ACTOR_SPECIAL) != 0);
 
+  // things made while playing are gone after a load, don't use them
+  Scene tmp;
+  Ptr gone = tmp.w.add(T_MISC, "Gone", 0xFF000001);
+  tmp.w.publish();
+  randomize(tmp, "", "a");
+  CHECK(std::string(name_of(gone)->data) == "Gone");
+  for (Ptr c : tmp.conts)
+    for (Ptr i : forms_in(c, CONT_ITEMS))
+      CHECK(i != gone);
+
   // wrong layouts must be left alone
   Scene bad;
   for (auto &f : bad.w.forms)
@@ -610,7 +620,7 @@ void test_forms() {
 
 // ---- fake running game ----
 
-float values[64];
+float values[80];
 float __thiscall fake_get(void*, uint32_t av) { return values[av]; }
 void __thiscall fake_set(void*, uint32_t av, float v) { values[av] = v; }
 Ptr fake_ctrl;
@@ -720,6 +730,24 @@ void test_running() {
   CHECK(pl.stats_done && pl.been_outside);
   on_new_game(0);
   CHECK(!pl.stats_done && !pl.been_outside);
+  // FOSE has nothing for this save, but the character was changed already
+  std::vector<float> had(values, values + 64);
+  Ptr where = at<Ptr>(player, REF_CELL);
+  at<Ptr>(player, REF_CELL) = outside;
+  run(20);
+  CHECK(pl.stats_done && std::vector<float>(values, values + 64) == had);
+  at<Ptr>(player, REF_CELL) = where;
+  on_new_game(0);
+
+  // a character without a name must not crash (skip_intro)
+  static uint8_t base[0x200];
+  CHECK(character_name() == "");
+  at<Ptr>(player, REF_BASE) = base;
+  CHECK(character_name() == "");
+  at<const char*>(base, name_at(T_NPC)) = "";
+  CHECK(character_name() == "");
+  at<const char*>(base, name_at(T_NPC)) = "Dog";
+  CHECK(character_name() == "Dog");
 
   // not gravity? hands off
   pl.been_outside = true;

@@ -27,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 18
+#define ARBVERSION 19
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage
@@ -69,28 +69,14 @@ int player_changed = 0; // if player(seed)-name are different
 int dlc_ids[5] = { 0, 0, 0, 0, 0 }; // ??xxxxxx ID of DLCs loaded once at game start
 
 
-// first functions rely on asm
-
-// player name is [[[hardcoded_ptr] + 0x1C] + 0xD0 + 0x4]
+// sets player_name, and player_changed if it's a different one
 void get_player_name() {
-  char *new_name = 0;
-  asm volatile("mov ecx, [0x107A104];" // hardcoded (1.7.0.3) static pointer
-      "add ecx, 0x1C;" // to player struct
-      "mov ecx, [ecx];"
-      "add ecx, 0xD4;" // to player name
-      "mov ecx, [ecx];"
-      : "=r"(new_name) );
-  // strcpy with setter
-  size_t nm_pos = 0;
-  player_changed = 0;
-  while (nm_pos < 19 && new_name[nm_pos] != 0) {
-    // set multiple times, less instructions than checking
-    player_changed |= player_name[nm_pos] != new_name[nm_pos];
-    player_name[nm_pos] = new_name[nm_pos];
-    nm_pos++;
-  }
-  if (nm_pos > 0) // cap new null terminated string
-    player_name[nm_pos] = 0;
+  // no name if the naming part was skipped (skip_intro). a .arb needs one
+  string new_name = rando::character_name().substr(0, 19);
+  if (new_name.empty() )
+    new_name = "unnamed";
+  player_changed = new_name != player_name;
+  strcpy(player_name, new_name.c_str() );
 }
 
 
@@ -432,8 +418,9 @@ void overwrite_doors(int do_orig_doors) {
   for (auto [from_door, to_door] : arbidoor) {
     uint32_t from_ptr16 = door_16_map[from_door],
              to_ptr1b = door_1b_map[do_orig_doors ? from_door : to_door];
-    // this should NOT happen. but if it does you're screwed
-    // if (from_ptr16 == 0 || to_ptr1b == 0) continue;
+    // this should NOT happen, but a door that stays as it was beats a crash
+    if (from_ptr16 == 0 || to_ptr1b == 0)
+      continue;
     *(uint32_t*)(from_ptr16) = to_ptr1b;
   }
 
@@ -552,6 +539,7 @@ void load_rando() {
   };
 
   get_player_name(); // sets player_changed if we change player name
+  rando::log("save is loaded, character '%s'", player_name);
 
   read_cfg(); // sets cfg struct. mainly for first time seed gens.
   // or for 'enabled' for hot-dis/en-abling to un/re-randomize doors.
@@ -599,6 +587,7 @@ void load_rando() {
   }
 
   overwrite_doors(0); // MAGIC
+  rando::log("doors: %d", (int)arbidoor.size() );
 } // load_rando
 
 
@@ -611,6 +600,7 @@ void load_rando() {
 // NOTE: this also fixes crashes when loading different
 //       player saves back and forward, like 1>2>1
 void reset_doors() {
+  rando::log("loading a save"); // so a log shows where a crash happened
   overwrite_doors(1); // nuke
   rando::before_load(); // in case the main menu didn't get to it yet
 }

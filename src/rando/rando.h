@@ -131,7 +131,7 @@ void on_load(void*) {
   }
 }
 void on_new_game(void*) {
-  log("new game");
+  log("new game, or a save without data from this mod");
   pl.stats_done = pl.been_outside = false;
 } // also for saves from before the mod
 
