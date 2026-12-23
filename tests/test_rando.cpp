@@ -1,0 +1,666 @@
+// tests everything in src/rando that can run without the game: file overlays
+// go through real windows file calls, game data is faked in memory.
+//
+// i686-w64-mingw32-g++ -fpermissive -masm=intel -Os -static -o test_rando.exe test_rando.cpp
+// wine test_rando.exe
+#include "../src/rando/rando.h"
+
+#include <set>
+
+using namespace rando;
+
+int failed = 0, checks = 0;
+#define CHECK(x) do { checks++; if (!(x)) { failed++; printf("FAILED line %d: %s\n", __LINE__, #x); } } while (0)
+
+// ---- fake files ----
+
+std::string u32(uint32_t v) { return std::string((char*)&v, 4); }
+std::string u16(uint16_t v) { return std::string((char*)&v, 2); }
+
+void put_file(const char *name, const std::string &s) {
+  HANDLE h = CreateFileA(name, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+  DWORD n;
+  WriteFile(h, s.data(), s.size(), &n, 0);
+  CloseHandle(h);
+}
+
+// small odd sized reads, so changes get split between reads
+std::string game_read(const char *name, uint32_t step, bool overlapped_struct = false) {
+  std::string s;
+  HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+  std::vector<char> buf(step);
+  DWORD n = 0;
+  for (;;) {
+    OVERLAPPED ov = {};
+    ov.Offset = s.size();
+    if (!ReadFile(h, buf.data(), step, &n, overlapped_struct ? &ov : 0) || n == 0)
+      break;
+    s.append(buf.data(), n);
+  }
+  CloseHandle(h);
+  return s;
+}
+
+struct MemSource : Source {
+  std::string s;
+  uint32_t size() { return s.size(); }
+  bool read(uint32_t off, void *buf, uint32_t len) {
+    if ((uint64_t)off + len > s.size())
+      return false;
+    memcpy(buf, s.data() + off, len);
+    return true;
+  }
+};
+
+typedef std::vector<std::pair<std::string, std::vector<std::string> > > Folders;
+
+// every file's content is its own path
+std::string make_bsa(const Folders &folders) {
+  uint32_t nfile = 0, folder_names = 0, file_names = 0;
+  for (auto &f : folders) {
+    folder_names += f.first.size() + 1;
+    for (auto &n : f.second) {
+      nfile++;
+      file_names += n.size() + 1;
+    }
+  }
+  uint32_t blocks = 36 + folders.size() * 16;
+  uint32_t data = blocks + folders.size() + folder_names + nfile * 16 + file_names;
+  std::string recs, body, names, content;
+  uint32_t at_block = blocks;
+  for (auto &f : folders) {
+    recs += u32(1) + u32(2) + u32(f.second.size()) + u32(at_block + file_names);
+    std::string b(1, (char)(f.first.size() + 1));
+    b += f.first + '\0';
+    for (auto &n : f.second) {
+      std::string c = f.first + "\\" + n;
+      b += u32(3) + u32(4) + u32(c.size()) + u32(data + content.size());
+      content += c;
+      names += n + '\0';
+    }
+    at_block += b.size();
+    body += b;
+  }
+  return std::string("BSA\0", 4) + u32(104) + u32(36) + u32(3) + u32(folders.size()) + u32(nfile)
+         + u32(folder_names) + u32(file_names) + u32(0) + recs + body + names + content;
+}
+
+// path in the index > what the game would play
+std::map<std::string, std::string> play_all(const std::string &bsa) {
+  MemSource src;
+  src.s = bsa;
+  std::vector<std::string> folders;
+  std::vector<BsaFile> files;
+  std::map<std::string, std::string> out;
+  CHECK(read_bsa(src, folders, files));
+  for (auto &f : files)
+    out[folders[f.folder] + "\\" + f.name] = bsa.substr(rd32(&bsa[f.rec + 4]), rd32(&bsa[f.rec]));
+  return out;
+}
+
+std::string sub(const char *type, const std::string &data) { return type + u16(data.size()) + data; }
+std::string zs(const std::string &s) { return s + '\0'; }
+std::string rec(const char *type, const std::string &data, uint32_t flags = 0) {
+  return type + u32(data.size()) + u32(flags) + u32(0x123) + u32(0) + u32(0) + data;
+}
+std::string group(const char *label, const std::string &data) {
+  return "GRUP" + u32(data.size() + 24) + label + u32(0) + u32(0) + u32(0) + data;
+}
+
+void test_core() {
+  Ini ini;
+  ini.parse("# loot=0\r\nLoot = 0\r\n;x=1\r\nseed=My Seed\r\ngravity_min=2\ngravity_max=0.5\njump_height_max=abc\nnpc_size_min=-4\nweather=1");
+  Config c;
+  c.read(ini);
+  CHECK(!c.loot && c.weather && c.doors && !c.text_menus);
+  CHECK(ini.str("seed") == "My Seed");
+  CHECK(c.gravity_r.lo == 0.5f && c.gravity_r.hi == 2.0f); // swapped back
+  CHECK(c.jump_r.hi == 3.0f && c.npc_size_r.lo == 0.1f);
+
+  Rng a(5, "x"), b(5, "x"), d(5, "y"), e(6, "x");
+  uint64_t first = a.next();
+  CHECK(first == b.next() && first != d.next() && first != e.next());
+  std::set<int> seen;
+  for (int i = 0 ; i < 1000 ; i++) {
+    seen.insert(a.between(1, 10));
+    float f = a.real(0.5f, 1.5f);
+    CHECK(f >= 0.5f && f <= 1.5f);
+  }
+  CHECK(seen.size() == 10 && *seen.begin() == 1 && *seen.rbegin() == 10);
+}
+
+Folders voice_folders() {
+  Folders f;
+  for (std::string v : { "maleadult01", "femaleadult02", "threedog" }) {
+    std::vector<std::string> names;
+    for (int i = 0 ; i < 40 ; i++) {
+      names.push_back("line" + std::to_string(i) + ".ogg");
+      if (i % 10) // some have no lip file
+        names.push_back("line" + std::to_string(i) + ".lip");
+    }
+    f.push_back({ "sound\\voice\\fallout3.esm\\" + v, names });
+  }
+  std::vector<std::string> fx;
+  for (int i = 0 ; i < 30 ; i++)
+    fx.push_back("boom" + std::to_string(i) + ".wav");
+  f.push_back({ "sound\\fx\\guns", fx });
+  return f;
+}
+
+// lines moved, lips still fit, nothing lost, fx as asked
+void check_voices(const std::string &before, const std::string &after, bool same_folder, bool fx) {
+  CHECK(before.size() == after.size());
+  auto was = play_all(before), now = play_all(after);
+  CHECK(was.size() == now.size());
+  std::multiset<std::string> a, b;
+  int moved = 0, fx_moved = 0, crossed = 0;
+  for (auto &i : now) {
+    std::string dir = i.first.substr(0, i.first.rfind('\\')), ext = i.first.substr(i.first.size() - 4);
+    CHECK(i.second.size() > 4 && i.second.substr(i.second.size() - 4) == ext);
+    if (ext != ".lip") {
+      a.insert(was[i.first]);
+      b.insert(i.second);
+    }
+    if (ext == ".ogg") {
+      moved += i.first != i.second;
+      crossed += dir != i.second.substr(0, i.second.rfind('\\'));
+      std::string lip = i.first.substr(0, i.first.size() - 3) + "lip",
+                  want = i.second.substr(0, i.second.size() - 3) + "lip";
+      if (now.count(lip) && now.count(want))
+        CHECK(now[lip] == want);
+    } else if (ext == ".wav")
+      fx_moved += i.first != i.second;
+  }
+  CHECK(a == b);
+  CHECK(moved > 100);
+  CHECK(same_folder ? crossed == 0 : crossed > 40);
+  CHECK(fx ? fx_moved > 20 : fx_moved == 0);
+}
+
+std::string make_esm() {
+  std::string infos, terms, notes, quests;
+  for (int i = 0 ; i < 300 ; i++) {
+    std::string t = "Line number " + std::to_string(i) + std::string(i % 37, '.');
+    infos += rec("INFO", sub("DATA", "ab") + sub("NAM1", zs(t)) + sub("NAM1", zs("And " + t)) + sub("NAM2", zs("editor note")));
+  }
+  infos += rec("INFO", sub("NAM1", zs("Hello %s, keep me")));
+  infos += rec("INFO", sub("NAM1", zs("I'm compressed, keep me")), 0x00040000);
+  for (int i = 0 ; i < 50 ; i++) {
+    std::string body(70000 + i, 'a' + i % 26); // > 64k needs XXXX
+    terms += rec("TERM", sub("EDID", zs("term")) + "XXXX" + u16(4) + u32(body.size() + 1) + "DESC" + u16(0) + zs(body) + sub("ITXT", zs("Open door")));
+    notes += rec("NOTE", sub("DATA", std::string(1, i % 2 ? 1 : 3)) + sub("TNAM", i % 2 ? zs("Dear diary " + std::to_string(i)) : "\x01\x02\x03" + std::string(1, 0)));
+    quests += rec("QUST", sub("EDID", zs("MQ" + std::to_string(10 + i))) + sub("NNAM", zs("Find thing " + std::to_string(10 + i))));
+  }
+  return rec("TES4", sub("HEDR", "123456789012")) + group("GMST", rec("GMST", sub("DATA", zs("no touching"))))
+         + group("DIAL", rec("DIAL", sub("FULL", zs("Who are you?"))) + group("wxyz", "") + group("abcd", infos))
+         + group("TERM", terms) + group("NOTE", notes) + group("QUST", quests);
+}
+
+void check_texts(const std::string &before, const std::string &after) {
+  CHECK(before.size() == after.size());
+  MemSource a, b;
+  a.s = before;
+  b.s = after;
+  TextSpots x, y;
+  CHECK(read_esm(a, x) && read_esm(b, y)); // still a valid file
+  CHECK(x[TEXT_LINE].size() == 600 && x[TEXT_PROMPT].size() == 1);
+  CHECK(x[TEXT_DOCUMENT].size() == 75 && x[TEXT_QUEST].size() == 50);
+  std::string masked_a = before, masked_b = after;
+  for (int k = 0 ; k < TEXT_KINDS ; k++) {
+    CHECK(x[k].size() == y[k].size());
+    std::set<std::string> known;
+    for (auto &s : x[k])
+      known.insert(s.text);
+    int changed = 0;
+    for (size_t i = 0 ; i < x[k].size() ; i++) {
+      CHECK(x[k][i].off == y[k][i].off && x[k][i].text.size() == y[k][i].text.size());
+      changed += x[k][i].text != y[k][i].text;
+      std::string t = y[k][i].text;
+      CHECK(known.count(t) || known.count(trim(t))); // real text, padded
+      masked_a.replace(x[k][i].off, x[k][i].text.size(), x[k][i].text.size(), '?');
+      masked_b.replace(x[k][i].off, x[k][i].text.size(), x[k][i].text.size(), '?');
+    }
+    if (x[k].size() > 10)
+      CHECK(changed > (int)x[k].size() * 3 / 4);
+  }
+  CHECK(masked_a == masked_b); // nothing else changed
+}
+
+void test_files() {
+  std::string bsa = make_bsa(voice_folders()), esm = make_esm();
+  CreateDirectoryA("Data", 0);
+  put_file("Data\\Fallout - Voices.bsa", bsa);
+  put_file("Data\\Fallout3.esm", esm);
+  put_file("Data\\broken.bsa", bsa.substr(0, 900));
+  put_file("Data\\broken.esm", esm.substr(0, esm.size() - 9));
+  put_file("Data\\other.txt", esm);
+
+  for (int same = 0 ; same < 2 ; same++) { // overlay only
+    MemSource src;
+    src.s = bsa;
+    Overlay o;
+    CHECK(shuffle_sounds(src, "sound\\voice\\", same, Rng(1, "v"), o) > 100);
+    o.finish();
+    std::string after = bsa;
+    o.apply(0, &after[0], after.size());
+    check_voices(bsa, after, same, false);
+  }
+
+  Ini ini;
+  ini.parse("sound_effects=1");
+  Config c;
+  c.read(ini);
+  install_file_hooks(c, 42);
+  CHECK(fh.active);
+  std::string whole = game_read("Data\\Fallout - Voices.bsa", 1 << 20);
+  check_voices(bsa, whole, false, true);
+  std::string text = game_read("DATA\\Fallout3.esm", 1 << 24);
+  check_texts(esm, text);
+  for (uint32_t step : { 1u, 7u, 512u, 4096u }) {
+    if (step > 1) // a call per byte of 3.5 MB takes a while
+      CHECK(game_read("Data\\Fallout3.esm", step) == text);
+    CHECK(game_read("Data\\Fallout - Voices.bsa", step) == whole);
+  }
+  CHECK(game_read("Data\\Fallout - Voices.bsa", 100, true) == whole);
+  CHECK(game_read("Data\\broken.bsa", 512) == bsa.substr(0, 900));
+  CHECK(game_read("Data\\broken.esm", 512) == esm.substr(0, esm.size() - 9));
+  CHECK(game_read("Data\\other.txt", 4096) == esm); // reused handles don't leak changes
+  CHECK(read_file("Data\\other.txt") == esm);
+  CHECK(fh.open.empty());
+}
+
+// ---- fake game ----
+
+struct World {
+  std::map<uint32_t, Ptr> forms;
+  std::vector<MapEntry*> buckets;
+  GameMap map, *map_ptr;
+  uint32_t next_id = 0x100;
+
+  Ptr add(int type, const char *name = 0, uint32_t id = 0) {
+    Ptr p = (Ptr)calloc(1, 0x600);
+    at<uint32_t>(p, 0) = vtable_of(type);
+    at<uint8_t>(p, F_TYPE) = type;
+    at<uint32_t>(p, F_ID) = id ? id : next_id++;
+    if (name) {
+      GameStr &s = at<GameStr>(p, name_at(type));
+      s.data = strdup(name);
+      s.len = strlen(name);
+    }
+    forms[id_of(p)] = p;
+    return p;
+  }
+  void push(Ptr owner, uint32_t off, void *data) {
+    Node *n = &at<Node>(owner, off);
+    if (n->data) {
+      while (n->next)
+        n = n->next;
+      n = n->next = (Node*)calloc(1, sizeof(Node));
+    }
+    n->data = data;
+  }
+  void item(Ptr owner, uint32_t off, Ptr form, int count = 1) { push(owner, off, new ItemCount{ count, form }); }
+  void entry(Ptr list, Ptr form) {
+    struct E { Ptr form; uint32_t rest[2]; };
+    push(list, LIST_ENTRIES, new E{ form, { 1, 0 } });
+  }
+  void publish() {
+    buckets.assign(37, 0);
+    for (auto &f : forms) {
+      MapEntry *&b = buckets[f.first % 37];
+      b = new MapEntry{ b, f.first, f.second };
+    }
+    map = { 0, 37, buckets.data(), (uint32_t)forms.size() };
+    map_ptr = &map;
+    addr.all_forms = (uint32_t)&map_ptr;
+  }
+};
+
+std::vector<Ptr> forms_in(Ptr owner, uint32_t off, bool list = false) {
+  std::vector<Ptr> v;
+  each(owner, off, [&](void *&e) { v.push_back(list ? *(Ptr*)e : ((ItemCount*)e)->form); });
+  return v;
+}
+
+struct Scene {
+  World w;
+  std::vector<Ptr> npcs, conts, lists, creas, lvlc, lvln, weathers;
+  Ptr player, caps, quest_gun, scripted, laser, child, dog, gear_list;
+  Setting jump = { 0, {}, "fJumpHeightMin" };
+
+  Scene() {
+    static char race[0x100], kid_race[0x100];
+    at<uint32_t>(kid_race, RACE_FLAGS) = RACE_CHILD;
+    player = w.add(T_NPC, "Dog", ID_PLAYER_BASE);
+    at<float>(player, NPC_HEIGHT) = 1;
+    caps = w.add(T_MISC, "Bottle Cap", ID_CAPS);
+    std::vector<Ptr> guns, things, ammo, suits, hats;
+    for (int i = 0 ; i < 30 ; i++) {
+      std::string n = std::to_string(i);
+      guns.push_back(w.add(T_WEAP, ("Gun " + n).c_str()));
+      at<uint8_t>(guns[i], WEAP_TYPE) = i % 10;
+      things.push_back(w.add(T_MISC, ("Thing " + n).c_str()));
+      ammo.push_back(w.add(T_AMMO, ("Ammo " + n).c_str()));
+      suits.push_back(w.add(T_ARMO, ("Suit " + n).c_str()));
+      at<uint32_t>(suits[i], ARMO_SLOTS) = 0x4;
+      hats.push_back(w.add(T_ARMO, ("Hat " + n).c_str()));
+      at<uint32_t>(hats[i], ARMO_SLOTS) = 0x400;
+    }
+    quest_gun = w.add(T_WEAP, "Quest Gun");
+    at<uint32_t>(quest_gun, F_FLAGS) = FLAG_QUEST_ITEM;
+    scripted = w.add(T_MISC, "Scripted Thing");
+    at<uint32_t>(scripted, script_at(T_MISC)) = 1;
+    laser = w.add(T_WEAP, "Robot Laser");
+    at<uint8_t>(laser, WEAP_FLAGS1) = WEAP_EMBEDDED;
+
+    gear_list = w.add(T_LVLI);
+    for (int i = 0 ; i < 10 ; i++) {
+      w.entry(gear_list, guns[i]);
+      Ptr l = w.add(T_LVLI);
+      w.entry(l, things[i]);
+      w.entry(l, ammo[i]);
+      lists.push_back(l);
+    }
+    for (int i = 0 ; i < 30 ; i++) {
+      Ptr n = w.add(T_NPC, ("Person " + std::to_string(i)).c_str());
+      at<void*>(n, NPC_RACE) = race;
+      at<float>(n, NPC_HEIGHT) = 1;
+      w.item(n, ACTOR_ITEMS, guns[i]);
+      w.item(n, ACTOR_ITEMS, suits[i]);
+      w.item(n, ACTOR_ITEMS, hats[i]);
+      w.item(n, ACTOR_ITEMS, things[i]);
+      w.item(n, ACTOR_ITEMS, gear_list);
+      npcs.push_back(n);
+      Ptr c = w.add(T_CONT, ("Box " + std::to_string(i)).c_str());
+      w.item(c, CONT_ITEMS, guns[i]);
+      w.item(c, CONT_ITEMS, things[i]);
+      w.item(c, CONT_ITEMS, i % 2 ? caps : ammo[i], 50);
+      w.item(c, CONT_ITEMS, quest_gun);
+      w.item(c, CONT_ITEMS, scripted);
+      conts.push_back(c);
+      Ptr cr = w.add(T_CREA, ("Beast " + std::to_string(i)).c_str());
+      at<float>(cr, CREA_SCALE) = 1;
+      w.item(cr, ACTOR_ITEMS, laser);
+      w.item(cr, ACTOR_ITEMS, guns[i]);
+      creas.push_back(cr);
+    }
+    child = w.add(T_NPC, "Kid");
+    at<void*>(child, NPC_RACE) = kid_race;
+    w.item(child, ACTOR_ITEMS, suits[0]);
+    dog = w.add(T_CREA, "Dogmeat");
+    at<uint32_t>(dog, script_at(T_CREA)) = 1;
+    for (int i = 0 ; i < 10 ; i++) {
+      lvlc.push_back(w.add(T_LVLC));
+      lvln.push_back(w.add(T_LVLN));
+      for (int k = 0 ; k < 3 ; k++) {
+        w.entry(lvlc[i], creas[i * 3 + k]);
+        w.entry(lvln[i], npcs[i * 3 + k]);
+      }
+      if (i)
+        w.entry(lvlc[i], lvlc[0]); // nested list
+      w.entry(lvlc[i], dog);
+      Ptr we = w.add(T_WTHR);
+      for (uint32_t v : { 0x18, 0x2C, 0x38, 0x44, 0x50, 0xA0 })
+        at<uint32_t>(we, v) = 0xD00000 + v;
+      at<uint32_t>(we, 0xE0) = i;
+      at<uint32_t>(we, 0x2F0) = i;
+      at<uint32_t>(we, 0x200) = i; // unknown part, stays
+      weathers.push_back(we);
+    }
+    jump.v.f = 100;
+    static MapEntry *b[1], e;
+    e = { 0, 0, &jump };
+    b[0] = &e;
+    static char gs[0x120];
+    at<GameMap>(gs, 0x10C) = { 0, 1, b, 1 };
+    static void *gsp = gs;
+    addr.settings = (uint32_t)&gsp;
+    w.publish();
+  }
+};
+
+std::string describe(Scene &s) {
+  std::string d;
+  for (auto &f : s.w.forms) {
+    Ptr p = f.second;
+    d += std::to_string(f.first) + " " + (name_of(p) ? name_of(p)->data : "") + ":";
+    int t = type_of(p);
+    std::vector<Ptr> v;
+    if (t == T_NPC || t == T_CREA) v = forms_in(p, ACTOR_ITEMS);
+    if (t == T_CONT) v = forms_in(p, CONT_ITEMS);
+    if (t == T_LVLI || t == T_LVLC || t == T_LVLN) v = forms_in(p, LIST_ENTRIES, true);
+    for (Ptr i : v)
+      d += " " + std::to_string(id_of(i));
+    if (t == T_NPC || t == T_CREA)
+      d += " " + std::to_string(at<float>(p, NPC_HEIGHT)) + std::to_string(at<float>(p, CREA_SCALE)) + std::string((char*)p + ACTOR_SPECIAL, 7) + std::string((char*)p + NPC_SKILLS, 14);
+    if (t == T_WTHR)
+      d += std::to_string(at<uint32_t>(p, 0xE0));
+    d += "\n";
+  }
+  return d + std::to_string(s.jump.v.f);
+}
+
+std::string randomize(Scene &s, const char *ini_text, const char *seed) {
+  Ini ini;
+  ini.parse(ini_text);
+  st.cfg.read(ini);
+  st.seed = hash_str(seed);
+  st.active = true;
+  st.applied = false;
+  apply_forms();
+  CHECK(st.applied);
+  return describe(s);
+}
+
+#define ALL_OFF "text_names=0\nloot=0\nnpc_weapons=0\nnpc_armor=0\nenemy_types=0\nnpc_size=0\ncreature_size=0\nnpc_special=0\nnpc_skills=0\nweather=0\njump_height=0\n"
+
+void test_forms() {
+  std::string plain;
+  {
+    Scene s;
+    plain = describe(s);
+    CHECK(randomize(s, ALL_OFF, "a") == plain); // all off changes nothing
+    // each toggle works alone
+    for (const char *on : { "text_names", "loot", "npc_weapons", "npc_armor", "enemy_types", "npc_size",
+                            "creature_size", "npc_special", "npc_skills", "weather", "jump_height" }) {
+      Scene one;
+      std::string got = randomize(one, (std::string(ALL_OFF) + on + "=1").c_str(), "a");
+      CHECK(got != plain);
+      if (got == plain)
+        printf("  %s did nothing\n", on);
+    }
+  }
+  {
+    Scene a, b, c;
+    std::string x = randomize(a, "", "a");
+    CHECK(x == randomize(b, "", "a")); // same seed, same game
+    CHECK(x != randomize(c, "", "b"));
+  }
+  Scene s;
+  randomize(s, "text_names=0", "a");
+  CHECK(std::string(name_of(s.player)->data) == "Dog" && at<float>(s.player, NPC_HEIGHT) == 1);
+  int changed = 0;
+  for (Ptr n : s.npcs) {
+    auto v = forms_in(n, ACTOR_ITEMS);
+    CHECK(v.size() == 5);
+    CHECK(Items::gear_kind(v[0]) == ITEM_WEAPON && Items::gear_kind(v[1]) == ITEM_BODY && Items::gear_kind(v[2]) == ITEM_HEAD);
+    CHECK(v[4] == s.gear_list);
+    float h = at<float>(n, NPC_HEIGHT);
+    CHECK(h >= 0.6f && h <= 1.5f);
+    for (int i = 0 ; i < 7 ; i++)
+      CHECK(at<uint8_t>(n, ACTOR_SPECIAL + i) >= 1 && at<uint8_t>(n, ACTOR_SPECIAL + i) <= 10);
+  }
+  for (Ptr c : s.conts) {
+    auto v = forms_in(c, CONT_ITEMS);
+    CHECK(v[3] == s.quest_gun && v[4] == s.scripted);
+    CHECK(v[2] == s.caps || type_of(v[2]) == T_AMMO);
+    CHECK(type_of(v[0]) != T_AMMO && v[0] != s.quest_gun && v[0] != s.laser && v[0] != s.scripted);
+    changed += type_of(v[0]) != T_WEAP;
+  }
+  CHECK(changed > 10); // guns became other things
+  for (Ptr c : s.creas)
+    CHECK(forms_in(c, ACTOR_ITEMS)[0] == s.laser);
+  CHECK(std::string(name_of(forms_in(s.child, ACTOR_ITEMS)[0])->data) == "Suit 0");
+  for (Ptr g : forms_in(s.gear_list, LIST_ENTRIES, true))
+    CHECK(Items::gear_kind(g) == ITEM_WEAPON);
+  for (size_t i = 0 ; i < s.lvlc.size() ; i++) {
+    auto v = forms_in(s.lvlc[i], LIST_ENTRIES, true);
+    CHECK(type_of(v[0]) == T_CREA && v.back() == s.dog);
+    CHECK(i == 0 || v[3] == s.lvlc[0]); // lists stay, or they could loop
+    CHECK(type_of(forms_in(s.lvln[i], LIST_ENTRIES, true)[0]) == T_NPC);
+  }
+  std::set<uint32_t> looks;
+  for (size_t i = 0 ; i < s.weathers.size() ; i++) {
+    Ptr p = s.weathers[i];
+    looks.insert(at<uint32_t>(p, 0xE0));
+    CHECK(at<uint32_t>(p, 0xE0) == at<uint32_t>(p, 0x2F0) && at<uint32_t>(p, 0x200) == i);
+  }
+  CHECK(looks.size() == s.weathers.size());
+  CHECK(s.jump.v.f >= 100 && s.jump.v.f <= 300);
+
+  // names: same names, other places
+  Scene n;
+  randomize(n, ALL_OFF "text_names=1", "a");
+  std::set<std::string> names;
+  for (Ptr p : n.npcs) names.insert(name_of(p)->data);
+  for (Ptr p : n.creas) names.insert(name_of(p)->data);
+  names.insert(name_of(n.child)->data);
+  names.insert(name_of(n.dog)->data);
+  CHECK(names.size() == 62 && !names.count("Dog"));
+
+  // wrong layouts must be left alone
+  Scene bad;
+  for (auto &f : bad.w.forms)
+    if (type_of(f.second) != T_CONT)
+      at<uint32_t>(f.second, 0) = 0x1234;
+  std::string before = describe(bad);
+  CHECK(randomize(bad, "", "a") == before);
+}
+
+// ---- fake running game ----
+
+float values[64];
+float __thiscall fake_get(void*, uint32_t av) { return values[av]; }
+void __thiscall fake_set(void*, uint32_t av, float v) { values[av] = v; }
+Ptr fake_ctrl;
+Ptr __thiscall fake_controller(void*) { return fake_ctrl; }
+
+int frames = 0;
+void __fastcall real_frame(void *self) { frames += (int)self; }
+
+std::vector<uint8_t> saved;
+bool reading;
+bool fake_write(uint32_t type, uint32_t, const void *b, uint32_t n) { saved.assign((uint8_t*)b, (uint8_t*)b + n); return true; }
+bool fake_next(uint32_t *type, uint32_t *v, uint32_t *n) {
+  if (saved.empty() || !reading) return false;
+  reading = false;
+  *type = REC_STATS; *v = 1; *n = saved.size();
+  return true;
+}
+uint32_t fake_read(void *b, uint32_t n) { memcpy(b, saved.data(), n); return n; }
+
+void test_running() {
+  // the frame hook on a real 'call' in a piece of code: mov ecx, 1; call; ret
+  uint8_t *code = (uint8_t*)VirtualAlloc(0, 64, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+  code[0] = 0xB9; *(uint32_t*)(code + 1) = 1; code[5] = 0xE8;
+  *(uint32_t*)(code + 6) = (uint32_t)real_frame - (uint32_t)(code + 10);
+  code[10] = 0xC3;
+  CHECK(hook_call((uint32_t)code, (uint32_t)real_frame, (uint32_t)frame_hook, "test") == 0); // not a call
+  CHECK(hook_call((uint32_t)code + 5, (uint32_t)test_forms, (uint32_t)frame_hook, "test") == 0); // wrong target
+  CHECK(hook_call(0x10, 1, 2, "test") == 0);
+  ((void (*)())code)();
+  CHECK(frames == 1);
+  st.frame_next = hook_call((uint32_t)code + 5, (uint32_t)real_frame, (uint32_t)frame_hook, "test");
+  CHECK(st.frame_next == (uint32_t)real_frame);
+
+  static uint32_t actor_vt[0x400], values_vt[8], proc_vt[0x200];
+  static uint8_t player[0x700], proc[0x100], ctrl[0x500], phantom[0x20], object[0x20], phys[2][0x40];
+  static Ptr player_ptr = player;
+  Scene s;
+  Ptr inside = s.w.add(T_CELL), outside = s.w.add(T_CELL), space = s.w.add(T_WRLD);
+  at<Ptr>(outside, CELL_WORLD) = space;
+  addr.player = (uint32_t)&player_ptr;
+  at<void*>(player, 0) = actor_vt;
+  at<void*>(player, ACTOR_VALUES) = values_vt;
+  actor_vt[VT_SET_ACTOR_VALUE / 4] = (uint32_t)fake_set;
+  values_vt[VT_BASE_VALUE / 4] = (uint32_t)fake_get;
+  proc_vt[VT_CHAR_CONTROLLER / 4] = (uint32_t)fake_controller;
+  at<void*>(player, ACTOR_PROCESS) = proc;
+  at<void*>(proc, 0) = proc_vt;
+  fake_ctrl = ctrl;
+  at<void*>(ctrl, CTRL_PHANTOM) = phantom;
+  at<float>(ctrl, CTRL_GRAVITY) = 1;
+  at<void*>(phantom, HAVOK_OBJECT) = object;
+  for (int i = 0 ; i < 2 ; i++)
+    at<float>(phys[i], WORLD_GRAVITY + 8) = -68.6f;
+  at<void*>(object, OBJECT_WORLD) = phys[0];
+  for (int i = 0 ; i < 7 ; i++) values[AV_STRENGTH + i] = i == 0 ? 10 : 5;
+  for (int i = 0 ; i < 14 ; i++) values[AV_BARTER + i] = 10 + i;
+
+  static FOSESerializationInterface save = {};
+  save.WriteRecord = fake_write;
+  save.GetNextRecordInfo = fake_next;
+  save.ReadRecordData = fake_read;
+  st.save = &save;
+  st.cfg.read(Ini());
+  st.applied = true;
+  auto run = [&](int n) { while (n--) ((void (*)())code)(); };
+
+  run(100); // main menu, no cell
+  at<Ptr>(player, REF_CELL) = inside;
+  run(100);
+  CHECK(frames == 201); // the game's own frame still ran each time
+  CHECK(values[AV_STRENGTH] == 10 && !pl.stats_done); // still in the vault
+  float g1 = at<float>(phys[0], WORLD_GRAVITY + 8);
+  CHECK(g1 != -68.6f && g1 <= -68.6f * 0.49f && g1 >= -68.6f * 1.51f);
+  run(100);
+  CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == g1); // doesn't pile up
+
+  at<Ptr>(player, REF_CELL) = outside;
+  at<void*>(object, OBJECT_WORLD) = phys[1];
+  run(20);
+  CHECK(at<float>(phys[1], WORLD_GRAVITY + 8) != g1);
+  CHECK(pl.stats_done);
+  float total = 0, skills = 0;
+  for (int i = 0 ; i < 7 ; i++) {
+    total += values[AV_STRENGTH + i];
+    CHECK(values[AV_STRENGTH + i] >= 1 && values[AV_STRENGTH + i] <= 10);
+  }
+  for (int i = 0 ; i < 14 ; i++) skills += values[AV_BARTER + i];
+  CHECK(total == 40 && skills == 14 * 10 + 91);
+
+  at<Ptr>(player, REF_CELL) = inside; // back where we were
+  at<void*>(object, OBJECT_WORLD) = phys[0];
+  run(20);
+  CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == g1);
+
+  // once per character: survives save + load, a save from before rolls again
+  on_save(0);
+  pl.stats_done = false;
+  reading = true;
+  on_load(0);
+  CHECK(pl.stats_done);
+  on_new_game(0);
+  CHECK(!pl.stats_done);
+
+  // not gravity? hands off
+  at<float>(phys[0], WORLD_GRAVITY) = 3;
+  at<float>(phys[0], WORLD_GRAVITY + 8) = 7;
+  run(20);
+  CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == 7);
+
+  // data that shows up while the menu is running gets picked up once stable
+  st.applied = false;
+  addr.all_forms = 0x10;
+  run(120);
+  CHECK(!st.applied);
+}
+
+int main() {
+  test_core();
+  test_files();
+  test_forms();
+  test_running();
+  printf("%d checks, %d failed\n", checks, failed);
+  return failed != 0;
+}

@@ -1,6 +1,58 @@
-# Fallout3 door randomizer (arbidoor)
+# Fallout 3 randomizer (arbidoor)
 
-This is a FOSE plugin to randomize doors for purely Fallout 3. It aims for
+A FOSE plugin that randomizes Fallout 3. It started as
+[zlice's door randomizer](https://github.com/zlice/fo3_arbidoor) and now does
+the rest of the game too. Each part has its own toggle in
+[arbidoor.ini](./arbidoor.ini):
+
+| Toggle | What it does |
+|---|---|
+| `doors` | where doors lead, see [Doors](#doors) |
+| `text_names` | names of people, items, places and quests |
+| `text_dialogue` | subtitles and your answers |
+| `text_documents`, `text_quests`, `text_descriptions` | notes, books, terminals; objectives; perks, messages, loading screens |
+| `text_menus` | buttons and menus (off by default) |
+| `voice_lines` | which recording plays, mouths move along. `voice_keep_speaker=1` keeps everyone's voice |
+| `sound_effects` | all other sounds (off by default) |
+| `gravity` | different in every interior and world map |
+| `weather` | sky, light, fog and rain of all weathers |
+| `jump_height` | one roll per seed |
+| `player_special`, `player_skills` | your points, moved around once when you first go outside |
+| `npc_special`, `npc_skills` | everybody else's |
+| `npc_size`, `creature_size` | |
+| `enemy_types` | who is in the game's spawn lists |
+| `npc_weapons`, `npc_armor` | what people carry and wear |
+| `loot` | containers, shops, drops. Quest items stay put |
+
+Sizes, gravity and jump height have `_min` and `_max` multipliers.
+
+Everything but doors is decided by `seed` and set up when the game starts, so
+restart after changing something. Same seed, settings and DLCs give the same
+game. The seed in use is in `arbidoor.seed` if you didn't set one.
+
+The game's files are never changed. **Make a backup of your saves anyway**, and
+don't load them without the mod afterwards: what is in a container or
+who spawned somewhere is stored in the save once you've been there.
+
+### If something doesn't work
+
+`arbidoor.log` (next to the Fallout 3 exe) lists what was randomized. If the
+mod finds something in the game that it doesn't expect, it leaves that part
+alone and writes a line with `SKIPPED`. Please add the log to bug reports.
+
+### Known limits
+
+- People and creatures that are placed by hand keep their type, only spawn
+  lists are shuffled.
+- Items lying around in the world are not randomized, only containers,
+  shops and inventories.
+- Changes to people (size, gear, enemy types) don't affect ones a save already
+  met, until their area resets.
+- Names of map markers don't change.
+
+# Doors
+
+It aims for
 all doors to be reachable without the use of console, glitches or speedrun
 tricks, although some are tricky and require unintended clever climbing.
 
@@ -16,6 +68,8 @@ versions and config options match.
 Quest locked doors and any that change due to scripts are not included.
 
 # Installation
+
+(same for the whole mod)
 
 Make sure you have Fallout 3 version 1.7.0.3.
 
@@ -47,8 +101,14 @@ Pretty self explanatory, but some lengthier explanations of
 
 #### - enabled
 
+The whole mod.
+
+#### - doors
+
 Can be toggled during gameplay. A save-load will un/randomize doors with
 the player's seed file.
+
+New seed files are random unless `seed` is set.
 
 #### - sane_doors
 
@@ -302,3 +362,14 @@ moving doors around isn't doing it any favors.
 # Thanks
 
 Thanks to everyone who helped test and ChaseDel for the thumbnail!
+
+Addresses and layouts of the game's data come from the work of
+[FOSE](https://www.nexusmods.com/fallout3/mods/8606),
+[ButcherPeteFOSE](https://github.com/c6-dev/ButcherPeteFOSE) and
+[FO3WithMe](https://github.com/Marcm2003/FO3WithMe).
+
+# Building
+
+On Linux with `g++-mingw-w64-i686-win32`, from `src/`: the command at the top of
+[arbidoor.cpp](./src/arbidoor.cpp). Tests that don't need the game are in
+[tests/](./tests/test_rando.cpp), they run in wine.

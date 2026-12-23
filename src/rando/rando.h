@@ -1,0 +1,155 @@
+// puts the categories together. arbidoor.cpp calls these.
+#pragma once
+
+#include <ctime>
+#include "filehook.h"
+#include "forms.h"
+#include "player.h"
+#include "../fose_types.h"
+
+namespace rando {
+
+struct {
+  Config cfg;
+  uint64_t seed = 0;
+  std::string seed_text;
+  bool own_seed = false;  // seed= is set in the .ini
+  bool active = false;    // right game version and enabled
+  bool applied = false;   // forms are done
+  uint32_t frame_next = 0, forms_seen = 0, ticks = 0;
+  const FOSESerializationInterface *save = 0;
+} st;
+
+// seed= in the .ini, or the one we made up last time, or a new one
+inline void pick_seed(const Ini &ini) {
+  st.seed_text = ini.str("seed");
+  st.own_seed = !st.seed_text.empty();
+  if (!st.own_seed)
+    st.seed_text = trim(read_file(ARB_SEED));
+  if (st.seed_text.empty()) {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    Rng rng(t.QuadPart ^ ((uint64_t)GetTickCount() << 32) ^ time(0), "new seed");
+    for (int i = 0 ; i < 10 ; i++)
+      st.seed_text += "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[rng.below(32)];
+    write_file(ARB_SEED, st.seed_text.c_str(), CREATE_ALWAYS);
+  }
+  st.seed = hash_str(st.seed_text.c_str());
+}
+
+inline void apply_forms() {
+  if (st.applied || !st.active)
+    return;
+  Forms f;
+  if (!collect(f)) {
+    if (form_map())
+      st.applied = true; // no point in trying again
+    log("SKIPPED game data: not found");
+    return;
+  }
+  st.applied = true;
+  const Config &c = st.cfg;
+  // items need the names, so names go last
+  if (c.loot || c.npc_weapons || c.npc_armor)
+    shuffle_items(f, c, st.seed);
+  if (c.enemy_types)
+    shuffle_enemies(f, st.seed);
+  if (c.npc_size || c.creature_size || c.npc_special || c.npc_skills)
+    change_actors(f, c, st.seed);
+  if (c.weather)
+    shuffle_weather(f, st.seed);
+  if (c.jump_height)
+    change_jump(c, st.seed);
+  if (c.text_names)
+    shuffle_names(f, st.seed);
+  if (c.text_menus)
+    shuffle_menus(st.seed);
+}
+
+inline void tick() {
+  st.ticks++;
+  if (!st.applied) {
+    // wait until the game is done loading its data: the number of forms
+    // stays the same for a while. (a save load doesn't wait, see before_load)
+    if (st.ticks % 30)
+      return;
+    GameMap *m = form_map();
+    uint32_t n = m ? m->count : 0;
+    if (n > 10000 && n == st.forms_seen)
+      apply_forms();
+    st.forms_seen = n;
+    return;
+  }
+  if (st.ticks % 10)
+    return;
+  Ptr p = player_in_cell();
+  if (!p)
+    return;
+  if (st.cfg.gravity)
+    change_gravity(p, st.cfg, st.seed);
+  if ((st.cfg.player_special || st.cfg.player_skills) && st.save && !pl.stats_done
+      && at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
+    change_player_stats(p, st.cfg, st.seed);
+}
+
+void __fastcall frame_hook(void *main) {
+  tick();
+  ((void (__thiscall*)(void*))st.frame_next)(main);
+}
+
+// player stats are changed once per character. remember that in the save
+enum { REC_STATS = 0x54535241 }; // 'ARST'
+void on_save(void*) {
+  uint8_t done = pl.stats_done;
+  st.save->WriteRecord(REC_STATS, 1, &done, 1);
+}
+void on_load(void*) {
+  uint32_t type, version, len;
+  pl.stats_done = false;
+  while (st.save->GetNextRecordInfo(&type, &version, &len)) {
+    uint8_t done = 0;
+    if (type == REC_STATS && st.save->ReadRecordData(&done, 1) == 1)
+      pl.stats_done = done;
+  }
+}
+void on_new_game(void*) { pl.stats_done = false; } // also for saves from before the mod
+
+// ---- called from arbidoor.cpp ----
+
+// at plugin load, before the game opens its files
+inline void start(const FOSEInterface *fose) {
+  write_file(ARB_LOG, "", CREATE_ALWAYS);
+  Ini ini;
+  ini.parse(read_file(ARB_INI));
+  st.cfg.read(ini);
+  pick_seed(ini);
+  log("arbidoor, seed %s, game %08X, fose %08X", st.seed_text.c_str(), fose->runtimeVersion, fose->foseVersion);
+  if (!st.cfg.enabled) {
+    log("enabled=0, nothing to do");
+    return;
+  }
+  if (fose->runtimeVersion != 0x01070030) {
+    log("SKIPPED everything but doors: this is not Fallout 3 1.7.0.3");
+    return;
+  }
+  st.active = true;
+  install_file_hooks(st.cfg, st.seed);
+  st.frame_next = hook_call(addr.frame_call, addr.frame_fn, (uint32_t)frame_hook, "gravity, player stats and new games");
+
+  if (st.cfg.player_special || st.cfg.player_skills) {
+    fose->SetOpcodeBase(0x3AB0); // we have no commands, but saves are tagged with it
+    uint32_t me = fose->GetPluginHandle();
+    st.save = (const FOSESerializationInterface*)fose->QueryInterface(kInterface_Serialization);
+    if (st.save) {
+      st.save->SetSaveCallback(me, on_save);
+      st.save->SetLoadCallback(me, on_load);
+      st.save->SetNewGameCallback(me, on_new_game);
+    } else
+      log("SKIPPED player stats: can't store things in saves");
+  }
+}
+
+// right before a save is loaded
+inline void before_load() { apply_forms(); }
+
+} // namespace rando
