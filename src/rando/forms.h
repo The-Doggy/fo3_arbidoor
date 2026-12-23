@@ -109,14 +109,18 @@ inline void shuffle_names(Forms &f, uint64_t seed) {
     { T_CELL, T_WRLD }, { T_QUST }, { T_PERK }
   };
   Rng rng(seed, "names");
-  int n = 0;
+  int n = 0, skipped = 0;
+  std::string list;
   for (auto &g : groups) {
     std::vector<GameStr*> at_;
     std::vector<GameStr> strs;
     for (int type : g)
       for (Ptr p : f.of[type]) {
         GameStr *s = is_player(p) ? 0 : name_of(p); // the player's names the .arb
-        if (s) {
+        if (s && is_internal(s->data)) { // nobody is meant to see these
+          if (skipped++ < 20)
+            list += std::string(" ") + s->data;
+        } else if (s) {
           at_.push_back(s);
           strs.push_back(*s);
         }
@@ -126,7 +130,7 @@ inline void shuffle_names(Forms &f, uint64_t seed) {
       *at_[i] = strs[i];
     n += at_.size();
   }
-  log("text_names: shuffled %d", n);
+  log("text_names: shuffled %d, left out %d internal names:%s", n, skipped, list.c_str());
 }
 
 struct Setting { void *vtbl; union { char *s; float f; int i; } v; const char *name; };
@@ -297,17 +301,24 @@ inline void shuffle_items(Forms &f, const Config &c, uint64_t seed, const std::s
       }
     }
   };
+  // something else than what they had, if there is anything
+  auto other = [&](int kind, Rng &rng, Ptr had) {
+    Ptr p = items.pick(kind, rng);
+    for (int i = 0 ; i < 5 && p == had ; i++)
+      p = items.pick(kind, rng);
+    return p;
+  };
   // weapons and clothes of people have their own toggles
   auto swap_gear = [&](Ptr &p) {
     int kind = Items::gear_kind(p);
     if (kind == ITEM_WEAPON || kind == ITEM_THROWN) {
       if (c.npc_weapons) {
-        p = items.pick(kind, weap);
+        p = other(kind, weap, p);
         n_weap++;
       }
     } else if (kind == ITEM_BODY || kind == ITEM_HEAD) {
       if (c.npc_armor) {
-        p = items.pick(kind, armo);
+        p = other(kind, armo, p);
         n_armo++;
       }
     } else if (type_of(p) != T_WEAP && type_of(p) != T_ARMO)
@@ -321,7 +332,7 @@ inline void shuffle_items(Forms &f, const Config &c, uint64_t seed, const std::s
       return;
     kind = kind == ITEM_BODY ? ITEM_KID_BODY : ITEM_KID_HEAD;
     if (c.npc_armor && !items.pool[kind].empty()) {
-      p = items.pick(kind, kid_armo);
+      p = other(kind, kid_armo, p);
       n_kids++;
     }
   };
@@ -334,10 +345,14 @@ inline void shuffle_items(Forms &f, const Config &c, uint64_t seed, const std::s
       Ptr &p = ((ItemCount*)e)->form;
       if (!f.known.count(p))
         return;
+      Ptr had = p;
       if (child)
         swap_kid(p);
       else
         swap_gear(p);
+      if (type_of(had) == T_ARMO && is_dad(npc)) // there's one for each scene
+        log("dad %08X wears: %s -> %s", id_of(npc), name_of(had) ? name_of(had)->data : "?",
+            p == had ? "same" : name_of(p)->data);
     });
   }
 

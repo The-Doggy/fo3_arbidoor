@@ -54,6 +54,34 @@ inline std::string trim(const std::string &s) {
   return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
+// names that only the people who made the game should see, like raceHispanicM06
+// or CG02CakeSpeech. RadAway and MacCready are fine
+inline bool is_internal(const std::string &s) {
+  int up = 0, digits = 0, run = 0, long_words = 0;
+  bool hump = false;
+  for (size_t i = 0 ; i < s.size() ; i++) {
+    char c = s[i];
+    bool u = c >= 'A' && c <= 'Z', l = c >= 'a' && c <= 'z', d = c >= '0' && c <= '9';
+    if (c == '_')
+      return s.find(' ') == std::string::npos;
+    if (!u && !l && !d)
+      return false; // spaces, punctuation, other languages
+    if (u && i > 0 && s[i - 1] >= 'a' && s[i - 1] <= 'z') {
+      hump = true;
+      long_words += run >= 4;
+      run = 0;
+    }
+    up += u;
+    digits += d;
+    run += !d;
+  }
+  long_words += run >= 4;
+  if (s.empty())
+    return false;
+  bool numbered = digits >= 2 && s.size() >= 6 && s[s.size() - 2] == '0' && s[s.size() - 1] <= '9'; // Raider01
+  return (hump && (digits || long_words >= 2)) || (up && s[0] >= 'a' && s[0] <= 'z') || numbered;
+}
+
 // 'key=value' lines, keys are case insensitive.
 // any line that does not start with a letter is a comment.
 struct Ini {

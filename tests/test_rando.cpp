@@ -227,6 +227,54 @@ void check_texts(const std::string &before, const std::string &after) {
   CHECK(masked_a == masked_b); // nothing else changed
 }
 
+void test_tags() {
+  for (const char *s : { "raceHispanicMO6", "raceHispanicM06", "CG02CakeSpeech", "VendorContainer", "Raider01", "my_thing", "DeadBodyMale01" })
+    CHECK(is_internal(s));
+  for (const char *s : { "RadAway", "MacCready", "BlamCo", "Dad", "Stimpak", "Vault 101", "GNR", "Laser Pistol", "T-51b", "Mister Handy", "Yes", "iguana", "" })
+    CHECK(!is_internal(s));
+
+  auto dial = [](int type, std::string id, std::string text) {
+    return rec("DIAL", sub("EDID", zs(id)) + sub("FULL", zs(text)) + sub("DATA", std::string(1, (char)type) + std::string(1, 0)));
+  };
+  std::vector<std::string> tagged = { "But, I'm sick. Really. <Lie.>", "<Lie> I never saw that before", "[Intelligence] So that is how it works",
+                                      "Fine then [Lie] I will do it", "I'm 100% sure of that. <Lie.>" };
+  std::string recs;
+  for (int i = 0 ; i < 60 ; i++)
+    recs += dial(0, "T" + std::to_string(i), "Option " + std::to_string(i) + std::string(i % 30, 'x'));
+  for (auto &t : tagged)
+    recs += rec("INFO", sub("RNAM", zs(t)));
+  recs += rec("INFO", sub("RNAM", zs("<Say nothing.>")));
+  size_t shuffled = recs.size();
+  recs += dial(1, "Conv", "Talk with Amata") + dial(0, "GREETING", "GREETING") + dial(0, "x", "CG04ButchHelp")
+          + rec("INFO", sub("RNAM", zs("I want %s, &sPlace; now"))) + rec("INFO", sub("RNAM", zs("1 < 2, you know")));
+  std::string head = rec("TES4", sub("HEDR", "123456789012"));
+  for (int seed = 0 ; seed < 50 ; seed++) {
+    MemSource src;
+    src.s = head + group("DIAL", recs);
+    TextSpots spots;
+    CHECK(read_esm(src, spots) && spots[TEXT_PROMPT].size() == 66);
+    Overlay o;
+    shuffle_text(spots[TEXT_PROMPT], Rng(seed, "p"), o);
+    o.finish();
+    std::string after = src.s;
+    o.apply(0, &after[0], after.size());
+    size_t from = head.size() + 24 + shuffled;
+    CHECK(after.substr(from) == src.s.substr(from)); // not for shuffling
+    for (const char *no : { "Talk with", "CG04", "%s" })
+      CHECK(after.find(no) >= from);
+    auto line = [&](int i) { // the text now in the place of tagged[i]
+      size_t at = src.s.find(tagged[i]);
+      return after.substr(at, tagged[i].size());
+    };
+    CHECK(trim(line(0)).find(" <Lie.>") == trim(line(0)).size() - 7 && line(0).find("sick") == std::string::npos);
+    CHECK(line(0).find("  ") == std::string::npos || line(0).find("  ") > line(0).find(">"));
+    CHECK(line(1).find("<Lie> ") == 0 && line(1).find("I never") == std::string::npos);
+    CHECK(line(2).find("[Intelligence] ") == 0 && line(2).find("how it works") == std::string::npos);
+    CHECK(trim(line(3)).find(" [Lie]") == trim(line(3)).size() - 6);
+    CHECK(line(4).find("<Lie.>") != std::string::npos);
+  }
+}
+
 void test_few_lines() { // people who have no other line of the same length
   Folders f = { { "sound\\voice\\x\\maleuniquebutchkid", {} }, { "sound\\voice\\x\\malechild01", {} },
                 { "sound\\voice\\x\\maleadult01", {} }, { "sound\\voice\\x\\robot", {} } };
@@ -946,6 +994,7 @@ int main() {
   test_core();
   test_files();
   test_few_lines();
+  test_tags();
   test_dump();
   test_child_clothes();
   test_forms();

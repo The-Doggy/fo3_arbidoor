@@ -267,21 +267,58 @@ enum TextKind { TEXT_LINE, TEXT_PROMPT, TEXT_DOCUMENT, TEXT_QUEST, TEXT_DESC, TE
 struct TextSpot {
   uint32_t off;
   std::string text; // without the ending 0
+  // tags like <Lie.> stay where they are, only the words move. 'len' is the room
+  // for all three
+  std::string head, tail;
+  uint32_t len;
+  TextSpot(uint32_t o, const std::string &t) : off(o), text(t), len((uint32_t)t.size()) {}
 };
 typedef std::vector<TextSpot> TextSpots[TEXT_KINDS];
 
 // some text has codes in it that the game fills in. leave those alone
-inline bool is_plain_text(const char *s, uint32_t len) {
+inline bool is_plain_text(const char *s, uint32_t len, bool tags) {
   if (len < 3 || s[len - 1] != 0) // empty, 1 letter or not a string
     return false;
   for (uint32_t i = 0 ; i + 1 < len ; i++)
-    if (s[i] == 0 || s[i] == '%' || s[i] == '&' || s[i] == '<')
+    if (s[i] == 0 || s[i] == '&' || (s[i] == '%' && (i == 0 || s[i - 1] < '0' || s[i - 1] > '9')) // 100% is ok
+        || (s[i] == '<' && (!tags || !memchr(s + i, '>', len - i))))
       return false;
-  return true;
+  return !is_internal(std::string(s, len - 1));
+}
+
+// "I'm sick. <Lie.>" -> words and tag. text that's nothing but a tag stays whole
+inline void split_tags(TextSpot &t) {
+  const std::string s = t.text;
+  std::string words, head, tail;
+  for (size_t i = 0 ; i < s.size() ; ) {
+    size_t end = s[i] == '<' ? s.find('>', i) : s[i] == '[' ? s.find(']', i) : std::string::npos;
+    if (end == std::string::npos || end - i > 40) {
+      words += s[i++];
+      continue;
+    }
+    std::string tag = s.substr(i, end + 1 - i);
+    i = end + 1;
+    if (trim(words).empty())
+      head += tag + (i < s.size() && s[i] == ' ' ? " " : "");
+    else {
+      tail += (tail.empty() && words.back() != ' ' ? "" : " ") + tag;
+      while (i < s.size() && s[i] == ' ' && words.back() == ' ')
+        i++; // it had a space on both sides
+    }
+  }
+  words = trim(words);
+  if (words.size() < 2 || (head.empty() && tail.empty()))
+    return;
+  t.text = words;
+  t.head = head;
+  t.tail = tail;
 }
 
 inline void read_record(const char *type, const char *b, uint32_t len, uint32_t base, TextSpots &spots) {
-  bool is_text_note = false;
+  bool is_text_note = false, is_topic = !memcmp(type, "DIAL", 4);
+  std::vector<TextSpot> topic;
+  std::string id;
+  int topic_type = 0;
   uint32_t pos = 0, big = 0;
   while (pos + 6 <= len) {
     const char *sub = b + pos;
@@ -306,6 +343,10 @@ inline void read_record(const char *type, const char *b, uint32_t len, uint32_t 
       kind = TEXT_LINE;
     else if (is("INFO", "RNAM") || is("DIAL", "FULL"))
       kind = TEXT_PROMPT;
+    else if (is("DIAL", "EDID") && size)
+      id.assign(b + pos, size - 1);
+    else if (is("DIAL", "DATA") && size)
+      topic_type = (uint8_t)b[pos];
     else if (is("BOOK", "DESC") || is("TERM", "DESC") || is("TERM", "RNAM")
              || (is("NOTE", "TNAM") && is_text_note))
       kind = TEXT_DOCUMENT;
@@ -313,10 +354,21 @@ inline void read_record(const char *type, const char *b, uint32_t len, uint32_t 
       kind = TEXT_QUEST;
     else if (is("PERK", "DESC") || is("LSCR", "DESC") || is("MESG", "DESC") || is("AVIF", "DESC"))
       kind = TEXT_DESC;
-    if (kind >= 0 && is_plain_text(b + pos, size))
-      spots[kind].push_back({ base + pos, std::string(b + pos, size - 1) });
+    bool speech = kind == TEXT_LINE || kind == TEXT_PROMPT;
+    if (kind >= 0 && is_plain_text(b + pos, size, speech)) {
+      TextSpot t(base + pos, std::string(b + pos, size - 1));
+      if (speech)
+        split_tags(t);
+      (is_topic ? topic : spots[kind]).push_back(t);
+    }
     pos += size;
   }
+  // topics that you can't pick have a name for the makers: conversations between
+  // others (1), combat (2), detection (4), misc (6), radio (7)
+  if (topic_type != 1 && topic_type != 2 && topic_type != 4 && topic_type != 6 && topic_type != 7)
+    for (TextSpot &t : topic)
+      if (lower(t.text) != lower(id))
+        spots[TEXT_PROMPT].push_back(t);
 }
 
 inline void read_group(const char *b, uint32_t pos, uint32_t end, uint32_t base, TextSpots &spots) {
@@ -375,11 +427,14 @@ inline int shuffle_text(std::vector<TextSpot> &spots, Rng rng, Overlay &out) {
       lo++; // but not much shorter
     // long ones may have nothing near their length
     size_t from = hi - lo >= 20 ? lo : hi > 20 ? hi - 20 : 0;
-    std::string text = spots[from + rng.below((uint32_t)(hi - from))].text;
+    std::string text;
+    for (int tries = 0 ; tries < 5 && (tries == 0 || text == spots[i].text) ; tries++)
+      text = spots[from + rng.below((uint32_t)(hi - from))].text;
     if (text == spots[i].text)
       continue;
-    text.resize(len, ' ');
-    out.add(spots[i].off, text.data(), (uint32_t)len);
+    text = spots[i].head + text + spots[i].tail;
+    text.resize(spots[i].len, ' ');
+    out.add(spots[i].off, text.data(), spots[i].len);
     changed++;
   }
   return changed;
