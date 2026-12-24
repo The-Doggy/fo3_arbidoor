@@ -15,8 +15,21 @@ enum {
   STAGE_END = 100, // each cleans up and starts the next one
   QUEST_FLAGS = 0x3C, QUEST_STAGES = 0x44, QUEST_STAGE = 0x60, QUEST_RUNNING = 1, QUEST_COMPLETED = 2,
   REF_POS = 0x2C, REF_SCALE = 0x38,
-  ID_BABY_DAD = 0x0002EA4D
+  ID_BABY_DAD = 0x0002EA4D,
+  // menus, 1 if open
+  MENU_FIRST = 0x3E9, MENU_HUD = 0x3EC, MENU_LOADING = 0x3EF, MENU_COUNT = 0x3C
 };
+
+// the world stands still while you talk or look at your pip-boy
+inline bool menu_open() {
+  const uint8_t *menus = (const uint8_t*)addr.menus;
+  if (!readable(menus, MENU_COUNT))
+    return false;
+  for (int i = 0 ; i < MENU_COUNT ; i++)
+    if (menus[i] == 1 && i != MENU_HUD - MENU_FIRST)
+      return true;
+  return false;
+}
 
 // placed things can be any of three types, that's what 'last' is for
 inline Ptr find_form(uint32_t id, int type, int last = 0) {
@@ -75,12 +88,24 @@ inline void skip_childhood(int goal) {
     { Q_PARTY, 10, STAGE_END },
     { Q_PARTY, 5, 10 }, // this is where you get the pip-boy
     { Q_GOAT, 5, STAGE_END },
-    { Q_ESCAPE, 4, 200 },
-    { Q_ESCAPE, 3, 4 } // amata talks to you, this is when you can move
+    { Q_ESCAPE, 4, 200 }
   };
   int now = childhood_now();
-  if (scene.ms < 2000 || now >= goal || now >= CHILDHOOD || scene.quest != childhood[now].quest) // let it load
+  if (now >= goal || now >= CHILDHOOD || scene.quest != childhood[now].quest)
     return;
+  // a stage can remove the one you're talking to, and that crashes the game
+  if (menu_open())
+    return;
+  // amata is about to start talking (stage 3), and the end of this quest
+  // removes her. so all of it at once, before she gets to it
+  bool amata = scene.quest == Q_ESCAPE && (scene.stage == 2 || scene.stage == 3);
+  if (scene.ms < 2000 && !(amata && scene.stage == 3)) // let it load
+    return;
+  if (amata) {
+    for (int stage : { 3, 4, 200 }) // 4 is when you can move
+      set_stage(Q_ESCAPE, stage, "skipping the childhood");
+    return;
+  }
   for (auto &s : steps)
     if (scene.quest == s.quest && scene.stage >= s.from && scene.stage < s.to) {
       set_stage(s.quest, s.to, "skipping the childhood");

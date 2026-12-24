@@ -18,8 +18,6 @@ enum {
   LIFE_STATE = 0xFC, // 0 is alive and well, others are dead, unconscious, restrained
   FLAG_DISABLED = 0x800,
   QUEST_EDITOR_NAME = 0x64,
-  // menus, 1 if open
-  MENU_FIRST = 0x3E9, MENU_HUD = 0x3EC, MENU_LOADING = 0x3EF, MENU_COUNT = 0x3C,
 
   STUCK_STILL = 20000,  // ms without moving
   STUCK_LOST = 90000,   // ms without getting any closer
@@ -81,17 +79,6 @@ inline void find_walks() {
     if (order[w.mod] >= 0)
       rescue.walks[order[w.mod] << 24 | w.id] = w.name;
   log("watching %u walks the story waits for. dlcs: %s", (unsigned)rescue.walks.size(), have.empty() ? "none" : have.c_str());
-}
-
-// the world stands still while you talk or look at your pip-boy
-inline bool menu_open() {
-  const uint8_t *menus = (const uint8_t*)addr.menus;
-  if (!readable(menus, MENU_COUNT))
-    return false;
-  for (int i = 0 ; i < MENU_COUNT ; i++)
-    if (menus[i] == 1 && i != MENU_HUD - MENU_FIRST)
-      return true;
-  return false;
 }
 
 inline bool same_place(Ptr a, Ptr b) {

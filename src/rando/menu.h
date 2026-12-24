@@ -13,15 +13,15 @@ static const Toggle toggles[TOGGLES] = {
   { "Gravity", "gravity", &Config::gravity }, { "Weather", "weather", &Config::weather },
   { "Jump height", "jump_height", &Config::jump_height }, { "Doors", "doors", &Config::doors },
   { "Names", "text_names", &Config::text_names }, { "Menu text", "text_menus", &Config::text_menus },
-  { "People's size", "npc_size", &Config::npc_size }, { "Creature size", "creature_size", &Config::creature_size },
-  { "Enemy types", "enemy_types", &Config::enemy_types }, { "People's SPECIAL", "npc_special", &Config::npc_special },
-  { "People's skills", "npc_skills", &Config::npc_skills },
-  { "People's weapons", "npc_weapons", &Config::npc_weapons }, { "People's armor", "npc_armor", &Config::npc_armor },
+  { "NPC's size", "npc_size", &Config::npc_size }, { "Creature size", "creature_size", &Config::creature_size },
+  { "Enemy types", "enemy_types", &Config::enemy_types }, { "NPC's SPECIAL", "npc_special", &Config::npc_special },
+  { "NPC's skills", "npc_skills", &Config::npc_skills },
+  { "NPC's weapons", "npc_weapons", &Config::npc_weapons }, { "NPC's armor", "npc_armor", &Config::npc_armor },
   { "Loot", "loot", &Config::loot }, { "Your SPECIAL", "player_special", &Config::player_special },
   { "Your skills", "player_skills", &Config::player_skills }
 };
 static const struct { const char *title; int first, end; } pages[PAGES] = {
-  { "World", 0, 6 }, { "People and creatures", 6, 11 }, { "Gear and you", 11, TOGGLES }
+  { "World", 0, 6 }, { "NPCs and creatures", 6, 11 }, { "Gear and you", 11, TOGGLES }
 };
 
 enum MenuState { MENU_IDLE, MENU_ASK, MENU_WAIT };

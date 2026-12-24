@@ -123,7 +123,10 @@ struct Ini {
   }
 };
 
-struct Range { float lo, hi; };
+struct Range {
+  float lo, hi;
+  int roll(Rng &rng) const { return rng.between((int)lo, (int)hi); } // whole numbers
+};
 
 struct Config {
   int enabled, doors, safe_story, dump_scenes, skip_intro, help_stuck, new_game_menu;
@@ -140,6 +143,8 @@ struct Config {
   // items
   int loot;
   Range gravity_r, jump_r, npc_size_r, creature_size_r;
+  Range npc_special_r, npc_skills_r, player_special_r, player_skills_r;
+  bool player_special_roll, player_skills_roll; // has a min or max, so roll new numbers
 
   void read(const Ini &ini) {
     enabled           = ini.flag("enabled", 1);
@@ -180,6 +185,12 @@ struct Config {
     jump_r          = range(ini, "jump_height", 1.0f, 3.0f, 0.1f, 20.0f);
     npc_size_r      = range(ini, "npc_size", 0.6f, 1.5f, 0.1f, 5.0f);
     creature_size_r = range(ini, "creature_size", 0.4f, 2.0f, 0.1f, 5.0f);
+    npc_special_r    = range(ini, "npc_special", 1, 10, 1, 10);
+    npc_skills_r     = range(ini, "npc_skills", 5, 100, 0, 100);
+    player_special_r = range(ini, "player_special", 1, 10, 1, 10);
+    player_skills_r  = range(ini, "player_skills", 5, 100, 0, 100);
+    player_special_roll = !(ini.str("player_special_min") + ini.str("player_special_max")).empty();
+    player_skills_roll  = !(ini.str("player_skills_min") + ini.str("player_skills_max")).empty();
   }
 
   // enabled=0 while the game runs
@@ -195,7 +206,7 @@ struct Config {
     for (int v : { safe_story, text_names, text_menus, weather, jump_height, npc_size, creature_size, npc_special,
                    npc_skills, enemy_types, npc_weapons, npc_armor, loot })
       k += std::to_string(v) + " ";
-    for (const Range &r : { jump_r, npc_size_r, creature_size_r })
+    for (const Range &r : { jump_r, npc_size_r, creature_size_r, npc_special_r, npc_skills_r })
       k += std::to_string(r.lo) + " " + std::to_string(r.hi) + " ";
     return k;
   }
@@ -203,7 +214,11 @@ struct Config {
   static Range range(const Ini &ini, const char *name, float lo, float hi, float min, float max) {
     Range r = { ini.num((std::string(name) + "_min").c_str(), lo, min, max),
                 ini.num((std::string(name) + "_max").c_str(), hi, min, max) };
-    if (r.lo > r.hi)
+    if (r.lo > r.hi && ini.str((std::string(name) + "_min").c_str()).empty())
+      r.lo = r.hi; // only one is set, so that one counts
+    else if (r.lo > r.hi && ini.str((std::string(name) + "_max").c_str()).empty())
+      r.hi = r.lo;
+    else if (r.lo > r.hi)
       std::swap(r.lo, r.hi);
     return r;
   }

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ctime>
+#include "crash.h"
 #include "dump.h"
 #include "filehook.h"
 #include "forms.h"
@@ -159,7 +160,8 @@ inline void menu_done() {
 }
 
 inline void tick() {
-  st.ticks++;
+  if (st.ticks++ == 0)
+    log_crashes(); // now, so it comes after the game's own
   if (!st.applied) {
     // wait until the game is done loading its data: the number of forms
     // stays the same for a while. (a save load doesn't wait, see before_load)

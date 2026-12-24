@@ -76,13 +76,13 @@ inline void reset_quest(Ptr q) {
 }
 
 inline void run_stage(Ptr q, int stage) {
+  log("play scene: quest %08X stage %d", id_of(q), stage);
   if (!(at<uint8_t>(q, QUEST_FLAGS) & QUEST_RUNNING)) {
     if (in_exe(addr.quest_run))
       ((void (__thiscall*)(void*, bool))addr.quest_run)(q, true);
     else
       at<uint8_t>(q, QUEST_FLAGS) |= QUEST_RUNNING;
   }
-  log("play scene: quest %08X stage %d", id_of(q), stage);
   ((bool (__thiscall*)(void*, uint32_t))addr.stage_fn)(q, stage);
 }
 
@@ -121,6 +121,7 @@ inline void go_to(const PlayScene &s, int order) {
 }
 
 inline void start_scene(const PlayScene &s) {
+  log("play scene: setting up %s", s.name);
   if (!in_exe(addr.stage_fn)) {
     log("SKIPPED playing a scene: unknown Fallout3.exe?");
     return;
@@ -156,6 +157,8 @@ inline void watch_play() {
   uint32_t now = scene.clock();
   play.ms += std::min(now - play.last, 500u);
   play.last = now;
+  if (menu_open()) // the scene may remove the one you're talking to, see skip_childhood
+    play.ms = 0;
   if (play.want < 0 || play.ms < 2000) // let it load
     return;
   const PlayScene &s = play_scenes[play.want];

@@ -39,6 +39,7 @@ inline std::string character_name() {
 // spreads the points you have over other stats. runs once per character, the
 // first time you're outside: by then vault 101 is done setting them.
 // SPECIAL keeps its total, skills trade places. so it works for old saves too.
+// with a min or max in the .ini each gets a new number between them instead
 // Variable10 is one of the game's spare values for scripts. it marks who had
 // their turn and is in the save itself, as older FOSE versions don't keep ours
 enum { STATS_MARK = 4711 };
@@ -74,8 +75,8 @@ inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
   if (c.player_special) {
     Rng rng(seed, "player_special");
     for (int &s : special)
-      s = 1;
-    for (int left = total - SPECIAL_COUNT ; left > 0 ; ) {
+      s = c.player_special_roll ? c.player_special_r.roll(rng) : 1;
+    for (int left = c.player_special_roll ? 0 : total - SPECIAL_COUNT ; left > 0 ; ) {
       int &s = special[rng.below(SPECIAL_COUNT)];
       if (s < 10) {
         s++;
@@ -86,7 +87,12 @@ inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
       set(p, AV_STRENGTH + i, special[i]);
   }
   if (c.player_skills) {
-    Rng(seed, "player_skills").shuffle(skills);
+    Rng rng(seed, "player_skills");
+    if (c.player_skills_roll)
+      for (float &s : skills)
+        s = c.player_skills_r.roll(rng);
+    else
+      rng.shuffle(skills);
     for (int i = 0 ; i < SKILL_COUNT ; i++)
       set(p, AV_BARTER + i, skills[i]);
   }

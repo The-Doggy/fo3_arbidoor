@@ -571,7 +571,7 @@ inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
   auto roll_special = [&](Ptr p, uint32_t off) {
     Rng rng = form_rng(seed, "npc_special", p);
     for (int i = 0 ; i < SPECIAL_COUNT ; i++)
-      put(p, at<uint8_t>(p, off + i), (uint8_t)rng.between(1, 10));
+      put(p, at<uint8_t>(p, off + i), (uint8_t)c.npc_special_r.roll(rng));
   };
   int n = 0, story = 0;
   for (Ptr p : f.of[T_NPC]) {
@@ -604,7 +604,7 @@ inline void change_actors(Forms &f, const Config &c, uint64_t seed) {
     if (c.npc_skills) {
       Rng rng = form_rng(seed, "npc_skills", p);
       for (int i = 0 ; i < SKILL_COUNT ; i++)
-        put(p, at<uint8_t>(p, NPC_SKILLS + i), (uint8_t)rng.between(5, 100));
+        put(p, at<uint8_t>(p, NPC_SKILLS + i), (uint8_t)c.npc_skills_r.roll(rng));
     }
     n++;
   }

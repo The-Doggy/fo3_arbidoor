@@ -31,8 +31,8 @@ Each part has its own toggle in
 | `gravity` | different in every interior and world map |
 | `weather` | sky, light, fog and rain of all weathers |
 | `jump_height` | one roll per seed |
-| `player_special`, `player_skills` | your points, moved around once when you first go outside |
-| `npc_special`, `npc_skills` | everybody else's |
+| `player_special`, `player_skills` | your points, moved around once when you first go outside. With `player_special_min`, `_max`, `player_skills_min` or `_max` filled in, new numbers in that range instead |
+| `npc_special`, `npc_skills` | everybody else's, from `_min` to `_max` |
 | `npc_size`, `creature_size` | people the story needs only change a little, or they get stuck in doors |
 | `enemy_types` | who is in the game's spawn lists |
 | `npc_weapons`, `npc_armor` | what people carry and wear. Children only get other children's clothes |

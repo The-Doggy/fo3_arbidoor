@@ -839,6 +839,18 @@ void test_forms() {
       CHECK(i != gone);
 
   // wrong layouts must be left alone
+  // ranges: the defaults are what it always was
+  {
+    Scene x, y, z;
+    CHECK(randomize(x, "", "r") == randomize(y, "npc_special_min=1\nnpc_special_max=10\nnpc_skills_min=5\nnpc_skills_max=100", "r"));
+    randomize(z, "npc_special_min=9\nnpc_special_max=7\nnpc_skills_min=200\nnpc_skills_max=-5", "r"); // swapped, out of range
+    std::set<int> special, skills;
+    for (int k = 0 ; k < 30 ; k++) {
+      for (int i = 0 ; i < 7 ; i++) special.insert(at<uint8_t>(z.npcs[k], ACTOR_SPECIAL + i));
+      for (int i = 0 ; i < 14 ; i++) skills.insert(at<uint8_t>(z.npcs[k], NPC_SKILLS + i));
+    }
+    CHECK((special == std::set<int>{ 7, 8, 9 }) && *skills.begin() < 10 && *skills.rbegin() <= 100 && *skills.rbegin() > 90);
+  }
   Scene bad;
   for (auto &f : bad.w.forms)
     if (type_of(f.second) != T_CONT)
@@ -1045,6 +1057,36 @@ void test_running() {
   at<void*>(object, OBJECT_WORLD) = phys[0];
   run(20);
   CHECK(at<float>(phys[0], WORLD_GRAVITY + 8) == g1);
+
+  // with a range: new numbers in it, and all of it gets used
+  {
+    std::vector<float> had(values, values + 64);
+    Ptr was = at<Ptr>(player, REF_CELL);
+    Config c;
+    Ini ini;
+    ini.parse("player_special_min=4\nplayer_special_max=6\nplayer_skills_max=9\nplayer_skills_min=\n");
+    c.read(ini);
+    CHECK(c.player_special_roll && c.player_skills_roll);
+    std::set<int> special, skills;
+    for (int seed = 0 ; seed < 40 ; seed++) {
+      values[AV_VARIABLE10] = 0;
+      change_player_stats(player, c, seed);
+      for (int i = 0 ; i < 7 ; i++) special.insert((int)values[AV_STRENGTH + i]);
+      for (int i = 0 ; i < 14 ; i++) skills.insert((int)values[AV_BARTER + i]);
+    }
+    CHECK((special == std::set<int>{ 4, 5, 6 }) && (skills == std::set<int>{ 5, 6, 7, 8, 9 }));
+    std::copy(had.begin(), had.end(), values);
+    at<Ptr>(player, REF_CELL) = was;
+    pl.stats_done = true;
+    Config plain;
+    plain.read(Ini());
+    CHECK(!plain.player_special_roll && !plain.player_skills_roll);
+    Ini one;
+    one.parse("npc_skills_max=3\ngravity_min=2\nnpc_size_min=1.4\nnpc_size_max=0.8\n");
+    plain.read(one);
+    CHECK(plain.npc_skills_r.lo == 3 && plain.npc_skills_r.hi == 3 && plain.gravity_r.lo == 2 && plain.gravity_r.hi == 2);
+    CHECK(plain.npc_size_r.lo == 0.8f && plain.npc_size_r.hi == 1.4f);
+  }
 
   // once per character: survives save + load, a save from before rolls again
   on_save(0);
@@ -1356,10 +1398,40 @@ void test_play() {
   stages.clear();
   type("geck"); run(30);
   CHECK((stages == Steps{ { Q_GOAT, 100 } }));
-  stage(Q_ESCAPE) = 2; run(10); // she's still walking to you
+  stage(Q_ESCAPE) = 0; run(10); // the "3 years later" video
   CHECK(stages.size() == 1 && play.want >= 0);
-  stage(Q_ESCAPE) = 3; run(30);
-  CHECK((stages == Steps{ { Q_GOAT, 100 }, { Q_ESCAPE, 4 }, { Q_ESCAPE, 200 }, { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }));
+  stage(Q_ESCAPE) = 2; run(1);
+  CHECK(stages.size() == 1);
+  run(2); // before amata talks to you, all at once
+  CHECK((stages == Steps{ { Q_GOAT, 100 }, { Q_ESCAPE, 3 }, { Q_ESCAPE, 4 }, { Q_ESCAPE, 200 } }));
+  run(10);
+  CHECK((stages == Steps{ { Q_GOAT, 100 }, { Q_ESCAPE, 3 }, { Q_ESCAPE, 4 }, { Q_ESCAPE, 200 }, { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }));
+
+  // amata is talking to you, and the end of 'escape!' removes her: not now (crashed in v27)
+  static uint8_t talk[MENU_COUNT];
+  addr.menus = (uint32_t)talk;
+  stages.clear();
+  stage(Q_ESCAPE) = 4;
+  talk[0x3F1 - MENU_FIRST] = 1;
+  type("geck"); run(60);
+  CHECK(stages.empty() && play.want >= 0);
+  talk[0x3F1 - MENU_FIRST] = 0;
+  run(20);
+  CHECK((stages == Steps{ { Q_ESCAPE, 200 }, { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }));
+  stages.clear();
+  stage(Q_ESCAPE) = 3; run(2); // just woke up when the command came
+  type("geck"); run(3);
+  CHECK((stages.size() >= 2 && stages[0] == std::make_pair((uint32_t)Q_ESCAPE, 4) && stages[1] == std::make_pair((uint32_t)Q_ESCAPE, 200)));
+  run(10);
+  stages.clear();
+  talk[0x3F1 - MENU_FIRST] = 1; // the same for the scene itself
+  type("geck"); run(60);
+  CHECK(stages.empty());
+  talk[0x3F1 - MENU_FIRST] = 0;
+  run(1);
+  CHECK(stages.empty());
+  run(5);
+  CHECK(stages.size() == 3);
 
   // from the .ini, each time a save is loaded
   stages.clear();
@@ -1382,7 +1454,7 @@ void test_play() {
   // an unknown exe: nothing happens
   addr.stage_fn = 0x10;
   type("geck"); run(5);
-  CHECK(stages.size() == 6 && trips.size() == 6);
+  CHECK(stages.size() == 6 && trips.size() == 9);
 }
 
 // ---- the menu of a new game ----
@@ -1493,7 +1565,7 @@ void test_menu() {
   CHECK(boxes == 1 && menu.state == MENU_WAIT); // takes their time
   click("Gravity"); CHECK(box[1] == "Gravity: on");
   click("Names"); CHECK(box[5] == "Names: off");
-  click("Next"); CHECK(box[1] == "People's size: on" && box.size() == 9);
+  click("Next"); CHECK(box[1] == "NPC's size: on" && box.size() == 9);
   click("Enemy types");
   click("Next");
   click("Loot"); CHECK(box[3] == "Loot: off");
