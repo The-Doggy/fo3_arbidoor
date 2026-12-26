@@ -27,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 30
+#define ARBVERSION 31
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage
@@ -142,6 +142,33 @@ uint32_t get_door_ptr(uint32_t refid) {
 }
 
 
+vector<pair<rando::Ptr, uint32_t> > door_refs; // the doors themselves, and their ID in found_doors[]
+
+// says in the log which door you're at and where it goes now, so a crash behind
+// a door can be found. called now and then while the player is in the world
+void log_near_door(rando::Ptr player) {
+  static uint32_t last = 0;
+  uint32_t near_id = 0;
+  float best = 250; // about the reach of your arm and a bit
+  for (auto [ref, id] : door_refs) {
+    float away = rando::distance3(&rando::at<float>(player, rando::REF_POS), &rando::at<float>(ref, rando::REF_POS) );
+    if (away < best && rando::same_place(player, ref) ) {
+      best = away;
+      near_id = id;
+    }
+  }
+  if (near_id == 0 || near_id == last || arbidoor.count(near_id) == 0)
+    return;
+  last = near_id;
+  uint32_t to = arbidoor[near_id];
+  rando::Ptr xtel = (rando::Ptr)door_1b_map[to],
+             out = rando::readable(xtel, 4) ? *(rando::Ptr*)xtel : 0,
+             cell = rando::readable(out, rando::REF_CELL + 4) ? rando::at<rando::Ptr>(out, rando::REF_CELL) : 0;
+  rando::log("at door %08X, it goes where %08X did: to door %08X in %08X", near_id, to,
+             cell ? rando::id_of(out) : 0, rando::readable(cell, rando::F_ID + 4) ? rando::id_of(cell) : 0);
+}
+
+
 // crawls door REFR IDs to build pointer maps.
 // need to rebuild on loads in case memory changes
 // (usually between multiple player-name loads)
@@ -200,6 +227,8 @@ int add_doors_of(const uint32_t *area_doors, int dlcid) {
       return 0; // error, DLC may not be active?
       // may have extra in pointer maps? oh well
 
+    if (rando::Ptr ref = rando::find_form(door_refr & dlcid, rando::T_REFR) )
+      door_refs.push_back({ ref, door_refr });
     door_16_map[door_refr] = door_16;
     door_1b_map[door_refr] = door_1b;
   } // for door list
@@ -428,6 +457,7 @@ void overwrite_doors(int do_orig_doors) {
     if (player_changed) // diff seed may have diff doors
       arbidoor.clear();
     memset(found_doors, 0, TOT_DOORS * 4);
+    door_refs.clear();
     TOT_DOORS = 0;
   }
 } // overwrite doors
@@ -664,6 +694,7 @@ bool __declspec(dllexport) FOSEPlugin_Query(const FOSEInterface *fose, PluginInf
 }
 
 bool __declspec(dllexport) FOSEPlugin_Load(const FOSEInterface *fose) {
+  rando::near_door = log_near_door;
   if (!rando::start(fose, ARBVERSION))
     return false;
 

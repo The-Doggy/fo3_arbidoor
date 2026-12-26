@@ -7,6 +7,7 @@
 // as long as the active DLCs/mods are the same.
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <set>
 #include <unordered_map>

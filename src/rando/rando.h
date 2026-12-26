@@ -13,6 +13,8 @@
 
 namespace rando {
 
+void (*near_door)(Ptr player) = 0; // the door randomizer's, see frando3.cpp
+
 struct {
   Config cfg;
   uint64_t seed = 0;
@@ -194,6 +196,8 @@ inline void tick() {
     return;
   }
   st.played = true;
+  if (near_door)
+    near_door(p);
   if (!new_game_started())
     menu.shown = false; // the next new game asks again
   else if (!menu.shown) {
