@@ -19,6 +19,7 @@ static const struct PlayScene {
   float dx;           // next to it, not on it
   uint32_t over;      // this quest is done by then, scripts ask for that
   uint32_t no_fight;  // variable of the first quest, says that you can't fight until you leave
+  uint32_t show[4];   // these people appear, the game's stand-ins for the ones who aren't here
 } play_scenes[] = {
   { "baby",       "Baby Steps, dad and the playpen", 1 },
   { "party",      "Growing Up Fast, your 10th birthday", 2 },
@@ -31,7 +32,10 @@ static const struct PlayScene {
     { { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }, 0x22FC1, 0x18527 },
   { "ravenrock",  "The American Dream, Autumn questions you", 0, M_GAME, { { 0x14E8F, 1 } } },
   { "liberty",    "Take it Back!, Liberty Prime outside the Citadel", 0, M_GAME,
-    { { 0x14E91, 10 }, { 0x14E91, 20 }, { 0x14E91, 30 } }, 0x8C545, WASTELAND, 300 },
+    // prime waits for vargas, who comes out when you walk to the gate. that only
+    // works if the earlier quests have sent him and sarah to the citadel
+    { { 0x14E87, 210 }, { 0x1D493, 150 }, { 0x14E8F, 60 }, { 0x14E91, 10 }, { 0x14E91, 20 }, { 0x14E91, 30 } },
+    0xAB478, WASTELAND, 0, 0x14E8F, 0, { 0x5FD2C, 0x5FD29, 0x5FD30, 0x5FD31 } },
   { "oasis",      "Oasis, at its gate", 0, M_GAME, {}, 0x32E8, WASTELAND },
   { "pitt",       "The Pitt, inside as a slave (takes your things)", 0, M_PITT, { { 0x108B, 0 } } },
   { "steel",      "Broken Steel, start of Who Dares Wins", 0, M_STEEL, { { 0x11AD, 0 } } },
@@ -138,6 +142,14 @@ inline void go_to(const PlayScene &s, int order) {
   ((void (__thiscall*)(void*, void*))addr.travel)(player, trip);
 }
 
+// only the number, its script would do more
+inline void quest_over(uint32_t quest) {
+  if (Ptr q = quest ? find_form(quest, T_QUST) : 0) {
+    at<uint8_t>(q, QUEST_STAGE) = 200;
+    at<uint8_t>(q, QUEST_FLAGS) = (at<uint8_t>(q, QUEST_FLAGS) & ~QUEST_RUNNING) | QUEST_COMPLETED;
+  }
+}
+
 inline void start_scene(const PlayScene &s) {
   log("play scene: setting up %s", s.name);
   if (!in_exe(addr.stage_fn)) {
@@ -157,10 +169,7 @@ inline void start_scene(const PlayScene &s) {
     return;
   }
   int order = load_order(s.mod);
-  if (Ptr q = s.over ? find_form(s.over, T_QUST) : 0) {
-    at<uint8_t>(q, QUEST_STAGE) = 200; // only the number, its script would do more
-    at<uint8_t>(q, QUEST_FLAGS) = (at<uint8_t>(q, QUEST_FLAGS) & ~QUEST_RUNNING) | QUEST_COMPLETED;
-  }
+  quest_over(s.over);
   std::set<uint32_t> fresh;
   for (auto &step : s.set) {
     Ptr q = step.quest ? find_form(order << 24 | step.quest, T_QUST) : 0;
@@ -170,6 +179,11 @@ inline void start_scene(const PlayScene &s) {
       reset_quest(q);
     run_stage(q, step.stage);
   }
+  quest_over(s.over); // the steps may have started it again
+  for (uint32_t id : s.show)
+    if (Ptr p = id ? find_form(id, T_ACHR) : 0)
+      if (at<uint32_t>(p, F_FLAGS) & FLAG_DISABLED && in_exe(addr.enable))
+        ((void (__cdecl*)(void*))addr.enable)(p);
   if (s.no_fight)
     no_fighting(s);
   if (s.marker)

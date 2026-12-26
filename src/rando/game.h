@@ -31,6 +31,7 @@ struct {
            travel     = 0x007882F0, // PlayerCharacter: go on that trip, like fast travel
            actors     = 0x0107C0A0, // ProcessManager, not a pointer to it
            menus      = 0x011797C4, // a bool for each menu
+           enable     = 0x00518FF0, // what Enable calls: (ref), it appears a moment later
            set_controls = 0x00784160, // what DisablePlayerControls calls: PlayerCharacter (bool off, uint8_t which)
            kill       = 0x0071AC50, // Actor: (Actor *killer, float damage)
            set_ghost  = 0x006F7BD0, // Actor: (bool)

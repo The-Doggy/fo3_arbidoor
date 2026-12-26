@@ -52,6 +52,7 @@ static const struct Walk { uint8_t mod; uint32_t id; const char *name; } walks[]
   { 0, 0x07088A, "MS09MidnightMeetingBench04" },
   { 0, 0x0718BE, "MS12RoyGoToWarrignton" },
   { 0, 0x078828, "MQ11PrimeToGatePKG04" },
+  { 0, 0x0AB43F, "MQ11VargastoCitadelExterior" }, // no script, but his own waits until he is there
   { 0, 0x080AF8, "TenpennyGuardPenthouseUNLOCKDOOR" },
   { 0, 0x088447, "MS18ButcherAmbushDoneMovetoExit" },
   { 0, 0x08DE1B, "MQ05LiUseCitadelIntercom" },

@@ -1312,6 +1312,9 @@ void test_rescue() {
   rescue.actors.clear();
 }
 
+std::vector<void*> enabled;
+void __cdecl fake_enable(void *p) { enabled.push_back(p); }
+
 int controls = 0, kills = 0, ghost = -1;
 bool kill_works = false;
 void __thiscall fake_controls(void*, bool off, uint8_t which) { controls = off ? controls | which : controls & ~which; }
@@ -1507,6 +1510,25 @@ void test_play() {
     life = 2; wait(300); // died the normal way
     at<uint8_t>(waters, QUEST_STAGE) = 80; life = 0; wait(300);
     CHECK(kills == 4);
+    trips.resize(9);
+    stages.resize(6);
+  }
+
+  // liberty prime: who he waits for must be in the citadel, and some brotherhood outside
+  {
+    size_t from = stages.size();
+    for (uint32_t q : { 0x14E87, 0x1D493, 0x14E8F, 0x14E91 }) w.add(T_QUST, 0, q);
+    Ptr first = w.add(T_ACHR, 0, 0x5FD2C), second = w.add(T_ACHR, 0, 0x5FD29);
+    w.add(T_REFR, 0, 0xAB478);
+    w.publish();
+    at<uint32_t>(first, F_FLAGS) = FLAG_DISABLED;
+    addr.enable = (uint32_t)fake_enable;
+    type("liberty"); run(5);
+    CHECK((Steps(stages.begin() + from, stages.end()) == Steps{ { 0x14E87, 210 }, { 0x1D493, 150 }, { 0x14E8F, 60 }, { 0x14E91, 10 }, { 0x14E91, 20 }, { 0x14E91, 30 } }));
+    CHECK(stage(0x14E8F) == 200 && !(at<uint8_t>(w.forms[0x14E8F], QUEST_FLAGS) & QUEST_RUNNING) && stage(0x14E91) == 30);
+    CHECK(enabled == std::vector<void*>{ first }); // the other one is there already
+    CHECK(at<Ptr>(trips.back(), 0) == world);
+    (void)second;
     trips.resize(9);
     stages.resize(6);
   }
