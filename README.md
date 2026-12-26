@@ -26,7 +26,7 @@ Each part has its own toggle in
 | `text_choices` | choices in message boxes, like the G.O.A.T. answers. What they do stays the same, and buttons like yes, no and cancel are left alone |
 | `text_terminals` | what you can pick in terminals |
 | `text_menus` | buttons and menus (off by default) |
-| `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice, unless they have no other line of that length |
+| `voice_lines` | which recording plays, mouths move along. Lines of the game and all DLCs are mixed, but only with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice, unless they have no other line of that length |
 | `sound_effects` | all other sounds (off by default) |
 | `gravity` | different in every interior and world map |
 | `weather` | sky, light, fog and rain of all weathers. ones that are too dark, like space, stay where they are |

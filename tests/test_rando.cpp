@@ -147,6 +147,39 @@ Folders voice_folders() {
   return f;
 }
 
+// archives by name > what the game reads from them now
+std::map<std::string, std::string> mix(const std::map<std::string, std::string> &bsas, bool keep_speaker, uint64_t seed, int *moved = 0, int *borrowed = 0) {
+  std::vector<VoiceArchive> a;
+  std::vector<std::string> raw;
+  for (auto &b : bsas) {
+    MemSource src;
+    src.s = b.second;
+    a.push_back(VoiceArchive());
+    a.back().name = b.first;
+    CHECK(read_bsa(src, a.back().folders, a.back().files, &a.back().flags));
+    raw.push_back(b.second);
+  }
+  VoiceMixer(a).mix(seed, keep_speaker);
+  std::map<std::string, std::string> out;
+  for (size_t i = 0 ; i < a.size() ; i++) {
+    std::string s = raw[i];
+    a[i].out.finish();
+    for (size_t k = 1 ; k < a[i].out.loans.size() ; k++)
+      CHECK(a[i].out.loans[k - 1].off + a[i].out.loans[k - 1].len <= a[i].out.loans[k].off);
+    a[i].out.apply(0, &s[0], s.size(), [&](uint32_t archive, uint32_t off, char *buf, uint32_t len) {
+      CHECK((uint64_t)off + len <= raw[archive].size());
+      memcpy(buf, &raw[archive][off], len);
+      return true;
+    });
+    out[a[i].name] = s;
+    if (moved)
+      *moved += a[i].moved;
+    if (borrowed)
+      *borrowed += a[i].borrowed;
+  }
+  return out;
+}
+
 // lines moved, lips still fit, nothing lost, fx as asked
 void check_voices(const std::string &before, const std::string &after, bool same_folder, bool fx) {
   CHECK(before.size() == after.size());
@@ -349,14 +382,9 @@ void test_few_lines() { // people who have no other line of the same length
   }
   for (int same = 0 ; same < 2 ; same++)
     for (int seed = 0 ; seed < 50 ; seed++) {
-      MemSource src;
-      src.s = make_bsa(f);
-      Overlay o;
-      CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, Rng(seed, "v"), o) == 84); // all of them
-      o.finish();
-      std::string after = src.s;
-      o.apply(0, &after[0], after.size());
-      auto now = play_all(after);
+      int moved = 0;
+      auto now = play_all(mix({ { "a", make_bsa(f) } }, same, seed, &moved)["a"]);
+      CHECK(moved == 84); // all of them
       for (auto &i : now) {
         CHECK(i.first != i.second);
         CHECK(i.second.size() * 10 <= i.first.size() * 13);
@@ -370,24 +398,81 @@ void test_few_lines() { // people who have no other line of the same length
     }
 }
 
+// lines from several archives, also if one is compressed or has a recording twice
+void test_mixed_voices() {
+  auto folders = [](const std::string &esm, int lines) {
+    Folders f;
+    for (std::string v : { "maleadult01", "femaleadult01" }) {
+      f.push_back({ "sound\\voice\\" + esm + "\\" + v, {} });
+      for (int i = 0 ; i < lines ; i++) {
+        std::string n = std::to_string(i) + std::string(i % 50, 'y');
+        f.back().second.push_back(n + ".ogg");
+        if (i % 7)
+          f.back().second.push_back(n + ".lip");
+      }
+    }
+    return f;
+  };
+  std::map<std::string, std::string> bsas = { { "game", make_bsa(folders("fallout3.esm", 200)) }, { "pitt", make_bsa(folders("thepitt.esm", 90)) },
+                                              { "zeta", make_bsa(folders("zeta.esm", 60)) } };
+  bsas["zeta"][12] |= BSA_COMPRESSED;
+  { // two lines with the same recording
+    MemSource src;
+    src.s = bsas["pitt"];
+    std::vector<std::string> dirs;
+    std::vector<BsaFile> files;
+    CHECK(read_bsa(src, dirs, files));
+    bsas["pitt"].replace(files[1].rec, 8, bsas["pitt"].substr(files[3].rec, 8));
+  }
+  for (int same = 0 ; same < 2 ; same++) {
+    int moved = 0, borrowed = 0;
+    auto now = mix(bsas, same, 5, &moved, &borrowed);
+    CHECK(moved > 680 && borrowed > 300);
+    CHECK(now == mix(bsas, same, 5) && now != mix(bsas, same, 6));
+    for (auto &b : now) {
+      std::map<std::string, int> from;
+      MemSource src;
+      src.s = b.second;
+      std::vector<std::string> dirs;
+      std::vector<BsaFile> files;
+      CHECK(read_bsa(src, dirs, files));
+      for (auto &f : files) {
+        std::string at = dirs[f.folder] + "\\" + f.name, what = b.second.substr(f.data, f.size & BSA_SIZE);
+        CHECK(what.compare(0, 12, "sound\\voice\\") == 0 && what.substr(what.size() - 4) == at.substr(at.size() - 4));
+        CHECK(what.size() <= at.size() * 5 / 4 + 1);
+        // still the way it was in its own archive
+        bool compressed = !(f.size & BSA_FLIP) != !(b.first == "zeta");
+        CHECK(compressed == (what.find("zeta.esm") != std::string::npos));
+        CHECK(!same || (at.find("female") != std::string::npos) == (what.find("female") != std::string::npos));
+        from[what.substr(12, 4)]++;
+      }
+      CHECK(from["fall"] > 20 && from["thep"] > 10 && from["zeta"] > 5);
+    }
+  }
+  { // files that start with their name don't mix with others
+    auto odd = bsas;
+    odd["zeta"][13] |= BSA_NAMES >> 8;
+    auto now = play_all(mix(odd, false, 1)["game"]);
+    for (auto &i : now)
+      CHECK(i.second.find("zeta") == std::string::npos);
+  }
+}
+
 void test_files() {
   std::string bsa = make_bsa(voice_folders()), esm = make_esm();
   CreateDirectoryA("Data", 0);
   put_file("Data\\Fallout - Voices.bsa", bsa);
+  Folders dlc(1, { "sound\\voice\\thepitt.esm\\maleadult01", {} });
+  for (int i = 0 ; i < 40 ; i++)
+    dlc[0].second.push_back("dlcline" + std::to_string(i) + ".ogg");
+  put_file("Data\\ThePitt - Main.bsa", make_bsa(dlc));
   put_file("Data\\Fallout3.esm", esm);
   put_file("Data\\broken.bsa", bsa.substr(0, 900));
   put_file("Data\\broken.esm", esm.substr(0, esm.size() - 9));
   put_file("Data\\other.txt", esm);
 
   for (int same = 0 ; same < 2 ; same++) { // overlay only
-    MemSource src;
-    src.s = bsa;
-    Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", same, true, Rng(1, "v"), o) > 100);
-    o.finish();
-    std::string after = bsa;
-    o.apply(0, &after[0], after.size());
-    check_voices(bsa, after, same, false);
+    check_voices(bsa, mix({ { "a", bsa } }, same, 1)["a"], same, false);
   }
 
   { // a long line must not land in a short one's place
@@ -398,14 +483,7 @@ void test_files() {
       if (i % 2)
         f[0].second.push_back(n + ".lip");
     }
-    MemSource src;
-    src.s = make_bsa(f);
-    Overlay o;
-    CHECK(shuffle_sounds(src, "sound\\voice\\", false, true, Rng(1, "v"), o) > 120);
-    o.finish();
-    std::string after = src.s;
-    o.apply(0, &after[0], after.size());
-    auto now = play_all(after);
+    auto now = play_all(mix({ { "a", make_bsa(f) } }, false, 1)["a"]);
     for (auto &i : now)
       if (i.first.find(".ogg") != std::string::npos) {
         bool ends = i.first.size() < 50 || i.first.size() > 980; // nothing near them
@@ -424,7 +502,13 @@ void test_files() {
   install_file_hooks(c, 42);
   CHECK(fh.active);
   std::string whole = game_read("Data\\Fallout - Voices.bsa", 1 << 20);
-  check_voices(bsa, whole, false, true);
+  CHECK(whole.size() == bsa.size() && whole.find("thepitt.esm") != std::string::npos); // borrowed
+  CHECK(game_read("DATA\\fallout - voices.bsa", 1 << 20) == whole);
+  CHECK(game_read("Data\\ThePitt - Main.bsa", 1 << 20).find("fallout3.esm") != std::string::npos);
+  int fx_moved = 0;
+  for (auto &i : play_all(whole))
+    fx_moved += i.first.find("\\fx\\") != std::string::npos && i.first != i.second;
+  CHECK(fx_moved > 20);
   std::string text = game_read("DATA\\Fallout3.esm", 1 << 24);
   check_texts(esm, text);
   for (uint32_t step : { 1u, 7u, 512u, 4096u }) {
@@ -1777,6 +1861,7 @@ int main() {
   test_core();
   test_files();
   test_few_lines();
+  test_mixed_voices();
   test_sky();
   test_tags();
   test_choices();

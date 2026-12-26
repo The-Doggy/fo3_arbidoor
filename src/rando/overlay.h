@@ -6,7 +6,8 @@
 // the files on disk are never written to.
 //
 // - .bsa: the archive's index says where each sound sits. swapping two index
-//   entries makes the game play the other sound.
+//   entries makes the game play the other sound. voice lines come from all
+//   archives, so there the sound itself is replaced while the game reads it.
 // - .esm: text is swapped for other text of the same or a shorter length,
 //   padded with spaces, so nothing else in the file moves.
 //
@@ -25,32 +26,45 @@ struct Overlay {
   struct Patch { uint32_t off, len, data; };
   std::vector<Patch> patches; // sorted by off, never overlapping
   std::string data;
+  struct Loan { uint32_t off, len, archive, from; }; // these bytes come from another file
+  std::vector<Loan> loans; // same
 
   void add(uint32_t off, const char *bytes, uint32_t len) {
     patches.push_back({ off, len, (uint32_t)data.size() });
     data.append(bytes, len);
   }
   void finish() {
-    std::sort(patches.begin(), patches.end(),
-              [](const Patch &a, const Patch &b) { return a.off < b.off; });
+    std::sort(patches.begin(), patches.end(), [](const Patch &a, const Patch &b) { return a.off < b.off; });
+    std::sort(loans.begin(), loans.end(), [](const Loan &a, const Loan &b) { return a.off < b.off; });
   }
-  // buf holds [pos, pos+len) of the file. returns bytes replaced
-  uint32_t apply(uint64_t pos, char *buf, uint32_t len) const {
-    uint64_t end = pos + len;
-    uint32_t done = 0;
-    auto it = std::upper_bound(patches.begin(), patches.end(), pos,
-                               [](uint64_t p, const Patch &x) { return p < x.off; });
-    if (it != patches.begin())
+  // calls f(part, a, b) for all parts that reach into [pos, end), which is where they do
+  template <typename T, typename F> static void each_in(const std::vector<T> &v, uint64_t pos, uint64_t end, F f) {
+    auto it = std::upper_bound(v.begin(), v.end(), pos, [](uint64_t p, const T &x) { return p < x.off; });
+    if (it != v.begin())
       --it; // the one before may reach into this read
-    for ( ; it != patches.end() && it->off < end ; ++it) {
+    for ( ; it != v.end() && it->off < end ; ++it) {
       uint64_t a = std::max<uint64_t>(pos, it->off),
                b = std::min<uint64_t>(end, (uint64_t)it->off + it->len);
-      if (a >= b)
-        continue;
-      memcpy(buf + (a - pos), data.data() + it->data + (a - it->off), (size_t)(b - a));
-      done += (uint32_t)(b - a);
+      if (a < b)
+        f(*it, a, b);
     }
+  }
+  // buf holds [pos, pos+len) of the file. returns bytes replaced.
+  // read(archive, offset, buf, len) gets what's in another file
+  template <typename R> uint32_t apply(uint64_t pos, char *buf, uint32_t len, R read) const {
+    uint32_t done = 0;
+    each_in(patches, pos, pos + len, [&](const Patch &p, uint64_t a, uint64_t b) {
+      memcpy(buf + (a - pos), data.data() + p.data + (a - p.off), (size_t)(b - a));
+      done += (uint32_t)(b - a);
+    });
+    each_in(loans, pos, pos + len, [&](const Loan &l, uint64_t a, uint64_t b) {
+      if (read(l.archive, (uint32_t)(l.from + (a - l.off)), buf + (a - pos), (uint32_t)(b - a)))
+        done += (uint32_t)(b - a);
+    });
     return done;
+  }
+  uint32_t apply(uint64_t pos, char *buf, uint32_t len) const {
+    return apply(pos, buf, len, [](uint32_t, uint32_t, char*, uint32_t) { return false; });
   }
 };
 
@@ -70,10 +84,13 @@ struct BsaFile {
   uint32_t rec; // file offset of this entry's {size, offset} pair
   uint32_t folder;
   std::string name;
+  uint32_t size, data; // the pair as it is. size has a flag in it, see BSA_FLIP
 };
+enum { BSA_COMPRESSED = 4, BSA_NAMES = 0x100, // flags of an archive: files are compressed, files start with their name
+       BSA_FLIP = 0x40000000, BSA_SIZE = 0x3FFFFFFF }; // this file is compressed if the others aren't
 
 // reads the index of a v104 (fo3) archive
-inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector<BsaFile> &files) {
+inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector<BsaFile> &files, uint32_t *flags_out = 0) {
   char h[36];
   if (!src.read(0, h, 36) || memcmp(h, "BSA\0", 4) || rd32(h + 4) != 104)
     return false;
@@ -81,6 +98,8 @@ inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector
            folder_names = rd32(h + 24), file_names = rd32(h + 28);
   if ((flags & 3) != 3 || (flags & 0x40) || nfolder > 100000 || nfile > 2000000)
     return false; // needs both name tables, little endian
+  if (flags_out)
+    *flags_out = flags;
 
   // folder records, then per folder: name + file records, then all file names
   uint64_t total = 36ull + nfolder * 16ull + nfolder + folder_names + nfile * 16ull + file_names;
@@ -102,7 +121,7 @@ inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector
     folders.push_back(lower(std::string(&b[pos], len - 1)));
     pos += len;
     for (uint32_t i = 0 ; i < count ; i++, pos += 16)
-      files.push_back({ (uint32_t)pos + 8, f, "" });
+      files.push_back({ (uint32_t)pos + 8, f, "", rd32(&b[pos + 8]), rd32(&b[pos + 12]) });
   }
   if (files.size() != nfile || pos != end)
     return false;
@@ -116,6 +135,47 @@ inline bool read_bsa(Source &src, std::vector<std::string> &folders, std::vector
   return true;
 }
 
+// shuffles the sounds under 'prefix'. returns how many got moved
+inline int shuffle_sounds(Source &src, const std::string &prefix, Rng rng, Overlay &out) {
+  std::vector<std::string> folders;
+  std::vector<BsaFile> files;
+  if (!read_bsa(src, folders, files))
+    return 0;
+  std::map<std::string, std::vector<uint32_t> > groups; // by type
+  for (uint32_t i = 0 ; i < files.size() ; i++) {
+    size_t dot = files[i].name.rfind('.');
+    if (dot == std::string::npos || folders[files[i].folder].compare(0, prefix.size(), prefix) != 0)
+      continue;
+    std::string ext = files[i].name.substr(dot);
+    if (ext == ".ogg" || ext == ".wav" || ext == ".mp3")
+      groups[ext].push_back(i);
+  }
+  int moved = 0;
+  for (auto &g : groups) {
+    std::vector<uint32_t> to = g.second;
+    rng.shuffle(to);
+    for (size_t i = 0 ; i < to.size() ; i++)
+      if (g.second[i] != to[i]) {
+        uint32_t rec[2] = { files[to[i]].size, files[to[i]].data };
+        out.add(files[g.second[i]].rec, (char*)rec, 8);
+        moved++;
+      }
+  }
+  return moved;
+}
+
+// ---- voice lines ----
+
+struct VoiceArchive {
+  std::string name;
+  uint32_t flags = 0;
+  std::vector<std::string> folders;
+  std::vector<BsaFile> files;
+  // results
+  Overlay out;
+  int moved = 0, borrowed = 0; // borrowed: from other archives
+};
+
 // "sound/voice/fallout3.esm/maleuniquebutchkid" -> "male kid"
 inline std::string voice_kind(const std::string &folder) {
   std::string v = folder.substr(folder.rfind('\\') + 1);
@@ -124,142 +184,216 @@ inline std::string voice_kind(const std::string &folder) {
          + (kid ? " kid" : "");
 }
 
-// shuffles the sounds under 'prefix'. an .ogg takes its .lip (mouth movement)
-// along. returns how many sounds got moved.
+// gives every voice line another one, from any of the archives. it takes its
+// .lip (mouth movement) along.
 //
-// scripted scenes wait for a line to end before they go on. so voice lines
-// ('same_length') only swap with lines of about the same size, and only with
-// ones that also do or don't have a .lip. otherwise dad may get a 5 minute
-// radio show and the scene looks stuck
-inline int shuffle_sounds(Source &src, const std::string &prefix, bool same_folder, bool same_length, Rng rng, Overlay &out) {
-  std::vector<std::string> folders;
-  std::vector<BsaFile> files;
-  if (!read_bsa(src, folders, files))
-    return 0;
-
-  std::map<std::pair<uint32_t, std::string>, uint32_t> lips; // folder + name w/o ext
-  std::map<std::string, std::vector<uint32_t> > groups; // sounds allowed to swap
-  std::vector<std::pair<std::string, uint32_t> > found;
-  for (uint32_t i = 0 ; i < files.size() ; i++) {
-    const BsaFile &f = files[i];
-    size_t dot = f.name.rfind('.');
-    if (dot == std::string::npos || folders[f.folder].compare(0, prefix.size(), prefix) != 0)
-      continue;
-    std::string ext = f.name.substr(dot);
-    if (ext == ".lip")
-      lips[{ f.folder, f.name.substr(0, dot) }] = i;
-    else if (ext == ".ogg" || ext == ".wav" || ext == ".mp3")
-      found.push_back({ same_folder ? ext + folders[f.folder] : ext, i });
-  }
-
-  auto lip_of = [&](uint32_t i) {
-    auto it = lips.find({ files[i].folder, files[i].name.substr(0, files[i].name.rfind('.')) });
-    return it == lips.end() ? -1 : (int)it->second;
+// where a line sits in its archive stays the same, but the game gets the bytes
+// of another one when it reads there. so the new one must fit: it's as long or
+// a bit shorter. that's also good for scripted scenes, which wait for a line to
+// end before they go on. otherwise dad may get a 5 minute radio show and the
+// scene looks stuck.
+struct VoiceMixer {
+  struct Line {
+    uint32_t archive, file;
+    int lip;        // -1 is none
+    uint32_t size, lip_size;
+    bool alone;     // nothing else uses its place in the archive
+    std::vector<int> pools; // who may take its sound: the same voice, a similar one, anyone
+    int gets = -1;  // whose sound it plays
   };
-  int moved = 0;
-  char rec[8];
-  for (auto &f : found) {
-    const BsaFile &file = files[f.second];
-    if (same_length && src.read(file.rec, rec, 8)) // for the log, also if it won't move
-      out.sounds[rd32(rec + 4)] = folders[file.folder] + "\\" + file.name;
-    groups[same_length && lip_of(f.second) >= 0 ? f.first + "+lip" : f.first].push_back(f.second);
+  typedef std::vector<std::pair<uint32_t, uint32_t> > Pool; // sorted {size, line}
+
+  std::vector<VoiceArchive> &archives;
+  std::vector<Line> lines;
+  std::vector<Pool> pools;
+  std::map<std::string, int> pool_ids;
+
+  VoiceMixer(std::vector<VoiceArchive> &a) : archives(a) {}
+
+  const BsaFile &file(const Line &l) const { return archives[l.archive].files[l.file]; }
+  const std::string &folder(const Line &l) const { return archives[l.archive].folders[file(l).folder]; }
+  std::string path(const Line &l) const { return folder(l) + "\\" + file(l).name; }
+
+  std::vector<int> pools_of(const Line &l, bool keep_speaker) {
+    std::string type = file(l).name.substr(file(l).name.rfind('.')) + (l.lip >= 0 ? "+lip " : " ")
+                       + (archives[l.archive].flags & BSA_NAMES ? "+name " : "");
+    std::vector<std::string> v;
+    if (keep_speaker)
+      v = { type + "\\" + folder(l).substr(folder(l).rfind('\\') + 1), type + voice_kind(folder(l)) };
+    v.push_back(type);
+    std::vector<int> ids;
+    for (const std::string &p : v) {
+      auto it = pool_ids.insert({ p, (int)pools.size() });
+      if (it.second)
+        pools.push_back(Pool());
+      ids.push_back(it.first->second);
+    }
+    return ids;
   }
 
-  if (same_length) { // cut groups into pieces where the longest is < 1.25x the shortest
-    std::map<std::string, std::vector<uint32_t> > pieces;
-    for (auto &g : groups) {
-      std::vector<std::pair<uint32_t, uint32_t> > by_size;
-      for (uint32_t i : g.second)
-        if (src.read(files[i].rec, rec, 4))
-          by_size.push_back({ rd32(rec) & 0x3FFFFFFF, i });
-      std::sort(by_size.begin(), by_size.end());
-      uint32_t start = 0, n = 0;
-      for (auto &s : by_size) {
-        if (n == 0 || s.first > start + start / 4) {
-          start = s.first;
-          n++;
-        }
-        pieces[g.first + " " + std::to_string(n)].push_back(s.second);
+  void collect(uint32_t archive, bool keep_speaker) {
+    VoiceArchive &a = archives[archive];
+    std::vector<std::pair<uint32_t, uint32_t> > places; // {where, file}
+    std::map<std::pair<uint32_t, std::string>, uint32_t> lips; // folder + name w/o ext
+    std::vector<uint32_t> found;
+    for (uint32_t i = 0 ; i < a.files.size() ; i++) {
+      const BsaFile &f = a.files[i];
+      places.push_back({ f.data, i });
+      size_t dot = f.name.rfind('.');
+      if (dot == std::string::npos || a.folders[f.folder].compare(0, 12, "sound\\voice\\") != 0)
+        continue;
+      std::string ext = f.name.substr(dot);
+      if (ext == ".lip")
+        lips[{ f.folder, f.name.substr(0, dot) }] = i;
+      else if (ext == ".ogg" || ext == ".wav" || ext == ".mp3")
+        found.push_back(i);
+    }
+    // the same recording may be in the index twice
+    std::sort(places.begin(), places.end());
+    std::vector<bool> shared(a.files.size());
+    uint64_t end = 0;
+    uint32_t last = 0;
+    for (auto &p : places) {
+      if (p.first < end)
+        shared[p.second] = shared[last] = true;
+      uint64_t e = (uint64_t)p.first + (a.files[p.second].size & BSA_SIZE);
+      if (e > end) {
+        end = e;
+        last = p.second;
       }
     }
-    groups.swap(pieces);
-  }
-  auto put = [&](uint32_t at, uint32_t from) {
-    if (!src.read(files[from].rec, rec, 8))
-      return;
-    out.add(files[at].rec, rec, 8);
-    moved++;
-    if (same_length) { // the log can't tell which one it was if a line is used twice
-      std::string &s = out.sounds[rd32(rec + 4)], other = s.find(" <- ") == std::string::npos ? "" : s.substr(0, s.find(" <- ")) + " or ";
-      s = other + folders[files[at].folder] + "\\" + files[at].name + " <- "
-          + folders[files[from].folder] + "\\" + files[from].name + " (" + std::to_string(rd32(rec) & 0x3FFFFFFF) + " bytes)";
+    for (uint32_t i : found) {
+      const BsaFile &f = a.files[i];
+      auto it = lips.find({ f.folder, f.name.substr(0, f.name.rfind('.')) });
+      Line l = { archive, i, it == lips.end() ? -1 : (int)it->second, f.size & BSA_SIZE, 0, !shared[i], {} };
+      if (l.lip >= 0) {
+        lips.erase(it); // it can't go two ways, if there's an .ogg and a .wav
+        l.lip_size = a.files[l.lip].size & BSA_SIZE;
+        l.alone = l.alone && !shared[l.lip];
+      }
+      l.pools = pools_of(l, keep_speaker);
+      for (int p : l.pools)
+        pools[p].push_back({ l.size, (uint32_t)lines.size() });
+      lines.push_back(l);
     }
-    int from_lip = lip_of(from), at_lip = lip_of(at);
-    if (from_lip >= 0 && at_lip >= 0 && src.read(files[from_lip].rec, rec, 8))
-      out.add(files[at_lip].rec, rec, 8);
-  };
-  std::vector<uint32_t> stuck; // got themselves
-  for (auto &g : groups) {
-    std::vector<uint32_t> to = g.second;
-    rng.shuffle(to);
-    for (size_t i = 0 ; i < to.size() ; i++)
-      if (g.second[i] != to[i])
-        put(g.second[i], to[i]);
-      else
-        stuck.push_back(to[i]);
   }
-  if (!same_length)
-    return moved;
 
-  // people with few lines often have none that's as long as another. these play
-  // a line that's also used elsewhere: their own, else one of a similar voice,
-  // else anyone's
-  std::map<std::string, std::vector<std::pair<uint32_t, uint32_t> > > choice; // sorted {size, file}
-  auto pools = [&](uint32_t i) {
-    const std::string &dir = folders[files[i].folder];
-    std::string type = files[i].name.substr(files[i].name.rfind('.')) + (lip_of(i) >= 0 ? "+lip " : " ");
-    std::vector<std::string> v;
-    if (same_folder)
-      v = { type + dir, type + voice_kind(dir) };
-    v.push_back(type);
-    return v;
-  };
-  for (auto &f : found)
-    if (src.read(files[f.second].rec, rec, 4))
-      for (const std::string &p : pools(f.second))
-        choice[p].push_back({ rd32(rec) & 0x3FFFFFFF, f.second });
-  for (auto &p : choice)
-    std::sort(p.second.begin(), p.second.end());
-  for (uint32_t i : stuck) {
-    if (!src.read(files[i].rec, rec, 4))
-      continue;
-    uint32_t size = rd32(rec) & 0x3FFFFFFF;
-    std::pair<uint32_t, uint32_t> me(size, i);
-    bool done = false;
-    std::vector<std::string> names = pools(i);
-    for (const std::string &p : names) {
-      auto &v = choice[p];
-      size_t self = std::lower_bound(v.begin(), v.end(), me) - v.begin(),
-             lo = std::lower_bound(v.begin(), v.end(), std::make_pair(size - size / 5, 0u)) - v.begin(),
-             hi = std::upper_bound(v.begin(), v.end(), std::make_pair(size + size / 4, 0xFFFFFFFFu)) - v.begin();
-      if (hi - lo < 2)
-        continue;
-      size_t n = lo + rng.below((uint32_t)(hi - lo - 1)); // all but itself
-      put(i, v[n >= self ? n + 1 : n].second);
-      done = true;
-      break;
+  // one that fits in its place, from 80% of its size. -1 if there is none
+  int find_fitting(uint32_t me, const Pool &v, Rng &rng) const {
+    const Line &l = lines[me];
+    size_t lo = std::lower_bound(v.begin(), v.end(), std::make_pair(l.size - l.size / 5, 0u)) - v.begin(),
+           hi = std::upper_bound(v.begin(), v.end(), std::make_pair(l.size, 0xFFFFFFFFu)) - v.begin();
+    auto fits = [&](size_t i) { return v[i].second != me && lines[v[i].second].lip_size <= l.lip_size; };
+    for (int tries = 0 ; tries < 20 && hi > lo ; tries++) {
+      size_t i = lo + rng.below((uint32_t)(hi - lo));
+      if (fits(i))
+        return v[i].second;
     }
-    if (!done) { // the longest ones: take the next shorter
-      auto &v = choice[names.back()];
-      size_t self = std::lower_bound(v.begin(), v.end(), me) - v.begin();
-      if (self > 0)
-        put(i, v[self - 1].second);
-      else if (v.size() > 1 && v[1].first / 2 <= size)
-        put(i, v[1].second);
+    for (size_t i = hi ; i > lo ; i--)
+      if (fits(i - 1))
+        return v[i - 1].second;
+    return -1;
+  }
+
+  // one in the same archive that already has a sound we can play too.
+  // done: these, as sorted {size of that sound, line}
+  int find_other(uint32_t me, int pool, uint32_t max, const Pool &done, Rng &rng) const {
+    const Line &l = lines[me];
+    size_t lo = std::lower_bound(done.begin(), done.end(), std::make_pair(l.size - l.size / 5, 0u)) - done.begin(),
+           hi = std::upper_bound(done.begin(), done.end(), std::make_pair(max, 0xFFFFFFFFu)) - done.begin();
+    auto fits = [&](size_t i) {
+      uint32_t gets = lines[done[i].second].gets;
+      const std::vector<int> &v = lines[gets].pools;
+      return gets != me && std::find(v.begin(), v.end(), pool) != v.end();
+    };
+    for (int tries = 0 ; tries < 20 && hi > lo ; tries++) {
+      size_t i = lo + rng.below((uint32_t)(hi - lo));
+      if (fits(i))
+        return done[i].second;
+    }
+    for (size_t i = hi ; i > lo ; i--)
+      if (fits(i - 1))
+        return done[i - 1].second;
+    return -1;
+  }
+
+  // 'at' plays the sound of 'from', and it's read at the place of 'place'
+  void put(uint32_t at, uint32_t from, uint32_t place) {
+    const Line &a = lines[at], &f = lines[from], &p = lines[place];
+    VoiceArchive &to = archives[a.archive], &src = archives[f.archive];
+    auto one = [&](uint32_t at_file, uint32_t from_file, uint32_t place_file) {
+      const BsaFile &s = src.files[from_file];
+      uint32_t size = s.size & BSA_SIZE, where = to.files[place_file].data;
+      bool compressed = !(src.flags & BSA_COMPRESSED) != !(s.size & BSA_FLIP),
+           flip = compressed != !!(to.flags & BSA_COMPRESSED);
+      uint32_t rec[2] = { size | (flip ? BSA_FLIP : 0), where };
+      to.out.add(to.files[at_file].rec, (char*)rec, 8);
+      if (at == place && size)
+        to.out.loans.push_back({ where, size, f.archive, s.data });
+    };
+    one(a.file, f.file, p.file);
+    if (a.lip >= 0)
+      one(a.lip, f.lip, p.lip);
+    to.moved++;
+    to.borrowed += a.archive != f.archive;
+    std::string &s = to.out.sounds[to.files[p.file].data];
+    s = (s.empty() ? "" : s + " or ") + path(a) + " <- " + path(f) + " (" + std::to_string(f.size) + " bytes)";
+  }
+
+  void mix(uint64_t seed, bool keep_speaker) {
+    for (uint32_t i = 0 ; i < archives.size() ; i++)
+      collect(i, keep_speaker);
+    for (Pool &p : pools)
+      std::sort(p.begin(), p.end());
+
+    for (uint32_t a = 0 ; a < archives.size() ; a++) {
+      Rng rng(seed, ("voice" + archives[a].name).c_str());
+      std::vector<uint32_t> left;
+      Pool done;
+      for (uint32_t i = 0 ; i < lines.size() ; i++) {
+        Line &l = lines[i];
+        if (l.archive != a)
+          continue;
+        if (l.alone)
+          l.gets = find_fitting(i, pools[l.pools[0]], rng);
+        if (l.gets >= 0) {
+          put(i, l.gets, i);
+          done.push_back({ lines[l.gets].size, i });
+        } else
+          left.push_back(i);
+      }
+      std::sort(done.begin(), done.end());
+      // the shortest ones and people with few lines
+      for (uint32_t i : left) {
+        const Line &l = lines[i];
+        int place = -1, gets = -1;
+        for (int p : l.pools) {
+          if (place < 0 && gets < 0)
+            place = find_other(i, p, l.size + l.size / 4, done, rng);
+          if (place < 0 && gets < 0 && l.alone)
+            gets = find_fitting(i, pools[p], rng);
+        }
+        const Pool &any = pools[l.pools.back()];
+        if (place < 0 && l.alone) {
+          // the longest ones: take the next shorter
+          for (size_t k = std::lower_bound(any.begin(), any.end(), std::make_pair(l.size, i)) - any.begin() ; gets < 0 && k > 0 ; k--)
+            if (lines[any[k - 1].second].lip_size <= l.lip_size)
+              gets = any[k - 1].second;
+        }
+        if (place < 0 && gets < 0)
+          place = find_other(i, l.pools.back(), l.size * 2, done, rng);
+        if (place >= 0)
+          put(i, lines[place].gets, place);
+        else if (gets >= 0)
+          put(i, gets, i);
+        else {
+          std::string &s = archives[a].out.sounds[file(l).data]; // for the log
+          s = (s.empty() ? "" : s + " or ") + path(l);
+        }
+      }
     }
   }
-  return moved;
-}
+};
 
 // ---- game data (.esm/.esp) ----
 
