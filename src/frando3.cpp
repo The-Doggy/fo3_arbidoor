@@ -27,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 31
+#define ARBVERSION 32
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage
@@ -165,7 +165,8 @@ void log_near_door(rando::Ptr player) {
              out = rando::readable(xtel, 4) ? *(rando::Ptr*)xtel : 0,
              cell = rando::readable(out, rando::REF_CELL + 4) ? rando::at<rando::Ptr>(out, rando::REF_CELL) : 0;
   rando::log("at door %08X, it goes where %08X did: to door %08X in %08X", near_id, to,
-             cell ? rando::id_of(out) : 0, rando::readable(cell, rando::F_ID + 4) ? rando::id_of(cell) : 0);
+             rando::readable(out, rando::F_ID + 4) ? rando::id_of(out) : 0, // no cell: it's outside and not loaded
+             rando::readable(cell, rando::F_ID + 4) ? rando::id_of(cell) : 0);
 }
 
 

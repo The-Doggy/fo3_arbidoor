@@ -84,24 +84,25 @@ inline void log_crash(const EXCEPTION_RECORD &r, const CONTEXT &c) {
   log("  busy with:%s", forms.c_str());
 }
 
-// seen when going through the back door of harold's room: the game asks a thing
-// that isn't in any cell if its cell is indoors, and crashes. so it gets an
-// answer: yes. the function only reads the flags at +24 of the cell in ecx
-uint32_t indoors_fn = 0x004D5350;
+// seen when going through the back door of harold's room: the game asks how high
+// the water is in the cell of something that has none (yet), and crashes. so it
+// gets an answer: a cell without water. it reads the flags at +24 of the cell in
+// ecx (1 = indoors, 2 = has water) and then only the height, if there's water
+uint32_t water_fn = 0x004D5350;
 
 inline bool step_over(const EXCEPTION_RECORD &r, CONTEXT &c) {
-  static uint8_t no_cell[0x100]; // just the flags
+  static uint8_t no_cell[0x100]; // flags: indoors, no water
   static int times = 0;
   if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r.NumberParameters < 2 || r.ExceptionInformation[0] != 0
-      || r.ExceptionInformation[1] != 0x24 || c.Eip != indoors_fn || c.Ecx != 0)
+      || r.ExceptionInformation[1] != 0x24 || c.Eip != water_fn || c.Ecx != 0)
     return false;
   // mov al / movzx eax / mov eax / test, all with [ecx+24]
   const uint8_t *b = (const uint8_t*)c.Eip;
   bool known = ((b[0] == 0x8A || b[0] == 0x8B) && b[1] == 0x41 && b[2] == 0x24)
                || (b[0] == 0x0F && b[1] == 0xB6 && b[2] == 0x41 && b[3] == 0x24) || (b[0] == 0xF6 && b[1] == 0x41 && b[2] == 0x24);
-  if (!known || ++times > 1000)
+  if (!known)
     return false;
-  if (times == 1) {
+  if (times++ == 0) {
     log_crash(r, c);
     log("  stepped over it, the game goes on");
   }
