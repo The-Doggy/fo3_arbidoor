@@ -1312,6 +1312,17 @@ void test_rescue() {
   rescue.actors.clear();
 }
 
+int controls = 0, kills = 0, ghost = -1;
+bool kill_works = false;
+void __thiscall fake_controls(void*, bool off, uint8_t which) { controls = off ? controls | which : controls & ~which; }
+void __thiscall fake_ghost(void*, bool on) { ghost = on; }
+void __thiscall fake_kill(void *actor, void *killer, float damage) {
+  CHECK(!killer && damage == 0);
+  kills++;
+  if (kill_works)
+    at<uint32_t>(actor, LIFE_STATE) = 2;
+}
+
 void test_play() {
   World w;
   vault = &w;
@@ -1451,6 +1462,55 @@ void test_play() {
     CHECK(names.insert(s.name).second && *s.what && !s.childhood == (s.set[0].quest || s.marker));
     CHECK(!s.marker == !s.place && (s.childhood < CHILDHOOD));
   }
+  // the purifier: what its door and the quest before it would have done
+  {
+    static struct { uint32_t id, next; double value; } vars[2] = { { WATERS_DEATH_SCENE, 0, 0 }, { WATERS_NO_FIGHTING, 0, 0 } };
+    static Node list[2] = { { &vars[0], &list[1] }, { &vars[1], 0 } };
+    static uint8_t script[0x10];
+    at<Node*>(script, 0xC) = list;
+    Ptr waters = w.add(T_QUST, 0, Q_WATERS), before = w.add(T_QUST, 0, Q_TRANQUILITY);
+    Ptr dad = w.add(T_ACHR, 0, ID_WATERS_DAD), base = w.add(T_NPC);
+    w.add(T_REFR, 0, 0x88225);
+    w.add(T_CELL, 0, 0x18520);
+    w.publish();
+    at<uint8_t>(before, QUEST_FLAGS) = QUEST_RUNNING;
+    addr.set_controls = (uint32_t)fake_controls;
+    addr.kill = (uint32_t)fake_kill;
+    addr.set_ghost = (uint32_t)fake_ghost;
+    type("purifier"); run(5); // no variables: you must not be left without fists
+    CHECK(controls == 0 && at<uint8_t>(before, QUEST_STAGE) == 200 && at<uint8_t>(before, QUEST_FLAGS) == QUEST_COMPLETED);
+    at<Ptr>(waters, QUEST_VARS) = script;
+    type("purifier"); run(5);
+    CHECK(controls == 8 && vars[1].value == 1 && vars[0].value == 0 && at<uint8_t>(waters, QUEST_STAGE) == 75);
+
+    // and dad has to die
+    auto wait = [](int seconds) { for (int i = 0 ; i < seconds * 10 ; i++) { fake_now += 100; watch_dad_die(); } };
+    uint32_t &life = at<uint32_t>(dad, LIFE_STATE);
+    at<Ptr>(dad, REF_BASE) = base;
+    at<uint32_t>(base, ACTOR_FLAGS) = 0x92;
+    wait(200);
+    CHECK(kills == 0); // not his time yet
+    vars[0].value = 1;
+    wait(55);
+    CHECK(kills == 0);
+    life = 6; // knocked out, that can't be killed
+    wait(30);
+    CHECK(kills == 0);
+    life = 0;
+    kill_works = true;
+    wait(20);
+    CHECK(kills == 1 && ghost == 0 && life == 2 && at<uint32_t>(base, ACTOR_FLAGS) == 0x90);
+    life = 0; kill_works = false;
+    wait(300);
+    CHECK(kills == 4); // three more, then it gives up
+    vars[0].value = 0; wait(1); vars[0].value = 1;
+    life = 2; wait(300); // died the normal way
+    at<uint8_t>(waters, QUEST_STAGE) = 80; life = 0; wait(300);
+    CHECK(kills == 4);
+    trips.resize(9);
+    stages.resize(6);
+  }
+
   // an unknown exe: nothing happens
   addr.stage_fn = 0x10;
   type("geck"); run(5);

@@ -8,7 +8,7 @@
 namespace rando {
 
 // IN_DLC: the ID is from the scene's dlc, not from the game itself
-enum : uint32_t { WASTELAND = 0x3C, IN_DLC = 0x01000000 };
+enum : uint32_t { WASTELAND = 0x3C, IN_DLC = 0x01000000, Q_TRANQUILITY = 0x14E8A };
 
 static const struct PlayScene {
   const char *name, *what;
@@ -17,13 +17,16 @@ static const struct PlayScene {
   struct { uint32_t quest; int stage; } set[6]; // in this order
   uint32_t marker, place; // then the player goes here. 'place' is its cell or world
   float dx;           // next to it, not on it
+  uint32_t over;      // this quest is done by then, scripts ask for that
+  uint32_t no_fight;  // variable of the first quest, says that you can't fight until you leave
 } play_scenes[] = {
   { "baby",       "Baby Steps, dad and the playpen", 1 },
   { "party",      "Growing Up Fast, your 10th birthday", 2 },
   { "goat",       "Future Imperfect, before the G.O.A.T.", 3 },
   { "escape",     "Escape!, Amata wakes you up", 4 },
   { "purifier",   "The Waters of Life, the Enclave comes for dad", 0, M_GAME,
-    { { 0x14E8B, 0 }, { 0x14E8B, 75 } }, 0x88225, 0x18520 },
+    { { 0x14E8B, 0 }, { 0x14E8B, 75 } }, 0x88225, 0x18520,
+    0, Q_TRANQUILITY, WATERS_NO_FIGHTING }, // dad can't be hurt before that quest is over
   { "geck",       "Finding the Garden of Eden, captured in Vault 87", 0, M_GAME,
     { { 0x14E8E, 10 }, { 0x14E8E, 15 }, { 0x14E8E, 30 } }, 0x22FC1, 0x18527 },
   { "ravenrock",  "The American Dream, Autumn questions you", 0, M_GAME, { { 0x14E8F, 1 } } },
@@ -86,6 +89,21 @@ inline void run_stage(Ptr q, int stage) {
   ((bool (__thiscall*)(void*, uint32_t))addr.stage_fn)(q, stage);
 }
 
+// the door to the scene does this when you walk in, but we skip the door. the
+// way out gives it back, if the variable is set
+inline void no_fighting(const PlayScene &s) {
+  enum { CONTROL_FIGHT = 8 };
+  Ptr player = player_in_cell();
+  double *var = quest_var(find_form(s.set[0].quest, T_QUST), s.no_fight);
+  if (!player || !var || !in_exe(addr.set_controls)) {
+    log("SKIPPED turning off fighting: not found");
+    return;
+  }
+  *var = 1;
+  ((void (__thiscall*)(void*, bool, uint8_t))addr.set_controls)(player, true, CONTROL_FIGHT);
+  log("play scene: no fighting until you leave the room");
+}
+
 inline void go_to(const PlayScene &s, int order) {
   Ptr player = player_in_cell();
   auto id = [&](uint32_t i) { return i & IN_DLC ? order << 24 | (i & 0xFFFFFF) : i; };
@@ -139,6 +157,10 @@ inline void start_scene(const PlayScene &s) {
     return;
   }
   int order = load_order(s.mod);
+  if (Ptr q = s.over ? find_form(s.over, T_QUST) : 0) {
+    at<uint8_t>(q, QUEST_STAGE) = 200; // only the number, its script would do more
+    at<uint8_t>(q, QUEST_FLAGS) = (at<uint8_t>(q, QUEST_FLAGS) & ~QUEST_RUNNING) | QUEST_COMPLETED;
+  }
   std::set<uint32_t> fresh;
   for (auto &step : s.set) {
     Ptr q = step.quest ? find_form(order << 24 | step.quest, T_QUST) : 0;
@@ -148,6 +170,8 @@ inline void start_scene(const PlayScene &s) {
       reset_quest(q);
     run_stage(q, step.stage);
   }
+  if (s.no_fight)
+    no_fighting(s);
   if (s.marker)
     go_to(s, order);
 }

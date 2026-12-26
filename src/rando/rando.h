@@ -208,8 +208,10 @@ inline void tick() {
   if (at<Ptr>(at<Ptr>(p, REF_CELL), CELL_WORLD) != 0)
     pl.been_outside = true;
   watch_scenes(pl.been_outside || play.want >= 0 ? 0 : st.cfg.skip_intro);
-  if (st.cfg.help_stuck)
+  if (st.cfg.help_stuck) {
     watch_walks();
+    watch_dad_die();
+  }
   watch_play();
   // the scenes in vault 101 were made for normal gravity
   bool on = st.cfg.gravity && (pl.been_outside || !st.cfg.safe_story);

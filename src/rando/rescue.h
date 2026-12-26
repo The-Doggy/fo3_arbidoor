@@ -192,4 +192,57 @@ inline void watch_walks() {
       ++a;
 }
 
+// ---- dad's death in the purifier ----
+
+// a variable of the quest's script, 0 if it isn't there. the number is from the .esm
+inline double *quest_var(Ptr quest, uint32_t number) {
+  Ptr script = quest ? at<Ptr>(quest, QUEST_VARS) : 0;
+  Node *n = readable(script, 0x10) ? at<Node*>(script, 0xC) : 0;
+  for (int i = 0 ; i < 1000 && readable(n, sizeof(Node)) ; i++, n = n->next)
+    if (readable(n->data, 0x10) && at<uint32_t>(n->data, 0) == number)
+      return &at<double>(n->data, 8);
+  return 0;
+}
+
+enum { Q_WATERS = 0x14E8B, WATERS_DEATH_SCENE = 0x14, WATERS_NO_FIGHTING = 0x1A, ID_WATERS_DAD = 0x19D09,
+       DAD_DIES_AFTER = 60000 }; // ms. it's 15 s once he is at the glass
+
+struct {
+  uint32_t ms = 0, last = 0;
+  int tries = 0;
+} dying;
+
+// he plays his death, then a script kills him once. if that didn't work he gets
+// up again and dr. li waits forever, because she only goes on when he is dead
+inline void watch_dad_die() {
+  uint32_t now = scene.clock(), passed = std::min(now - dying.last, 500u);
+  dying.last = now;
+  Ptr q = find_form(Q_WATERS, T_QUST);
+  double *scene_on = q && at<uint8_t>(q, QUEST_STAGE) == 75 ? quest_var(q, WATERS_DEATH_SCENE) : 0;
+  Ptr dad = scene_on && *scene_on == 1 ? find_form(ID_WATERS_DAD, T_ACHR) : 0;
+  uint32_t life = dad ? at<uint32_t>(dad, LIFE_STATE) : 0;
+  if (!dad || life == 1 || life == 2 || (at<uint32_t>(dad, F_FLAGS) & (FLAG_DELETED | FLAG_DISABLED))) {
+    dying.ms = dying.tries = 0;
+    return;
+  }
+  if (menu_open())
+    return;
+  dying.ms += passed;
+  // someone who is knocked out can't be killed, wait until he is up
+  if (dying.ms < DAD_DIES_AFTER || life != 0 || dying.tries > 3 || !in_exe(addr.kill) || !in_exe(addr.set_ghost))
+    return;
+  dying.ms = DAD_DIES_AFTER - 5000; // see if it worked
+  if (++dying.tries > 3) {
+    log("dad is still alive, giving up");
+    return;
+  }
+  Ptr base = at<Ptr>(dad, REF_BASE);
+  bool npc = readable(base, ACTOR_FLAGS + 4) && at<uint8_t>(base, F_TYPE) == T_NPC;
+  log("dad should be dead by now, ending it (base %08X, flags %08X)", npc ? id_of(base) : 0, npc ? at<uint32_t>(base, ACTOR_FLAGS) : 0);
+  if (npc)
+    at<uint32_t>(base, ACTOR_FLAGS) &= ~ACTOR_ESSENTIAL; // the script did this too
+  ((void (__thiscall*)(void*, bool))addr.set_ghost)(dad, false);
+  ((void (__thiscall*)(void*, void*, float))addr.kill)(dad, 0, 0);
+}
+
 } // namespace rando

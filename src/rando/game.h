@@ -31,6 +31,9 @@ struct {
            travel     = 0x007882F0, // PlayerCharacter: go on that trip, like fast travel
            actors     = 0x0107C0A0, // ProcessManager, not a pointer to it
            menus      = 0x011797C4, // a bool for each menu
+           set_controls = 0x00784160, // what DisablePlayerControls calls: PlayerCharacter (bool off, uint8_t which)
+           kill       = 0x0071AC50, // Actor: (Actor *killer, float damage)
+           set_ghost  = 0x006F7BD0, // Actor: (bool)
            box        = 0x00619700, // message box, see menu.h
            box_result = 0x00619750, // which button was clicked
            console    = 0x0062B5D0, // the console: (bool create)
