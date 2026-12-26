@@ -102,6 +102,40 @@ inline void change_player_stats(Ptr p, const Config &c, uint64_t seed) {
       special[3], special[4], special[5], special[6]);
 }
 
+// what the sky looks like, for the log: 'it's too dark' can have many reasons
+inline void log_sky(Ptr p, uint32_t ms) {
+  enum { SKY_WEATHER = 0x10, SKY_COLORS = 0x3C, SKY_FOG_NEAR = 0xD4, SKY_FOG_FAR = 0xD8, SKY_HOUR = 0xEC };
+  static uint32_t last = 0, since = 0;
+  static bool logged = true;
+  Ptr cell = at<Ptr>(p, REF_CELL);
+  if (at<Ptr>(cell, CELL_WORLD) == 0)
+    return;
+  Ptr sky = readable((void*)addr.sky, 4) ? *(Ptr*)addr.sky : 0;
+  if (!readable(sky, SKY_HOUR + 4))
+    return;
+  Ptr weather = at<Ptr>(sky, SKY_WEATHER);
+  if (!readable(weather, 0x2F4) || at<uint8_t>(weather, F_TYPE) != T_WTHR)
+    return;
+  float hour = at<float>(sky, SKY_HOUR);
+  uint32_t area = id_of(at<Ptr>(cell, CELL_WORLD)), now = id_of(weather) ^ (area << 8) ^ (uint32_t(hour / 6) << 4);
+  if (now != last) {
+    last = now;
+    since = ms;
+    logged = false;
+  }
+  if (logged || ms - since < 5000) // let it change
+    return;
+  logged = true;
+  uint32_t looks = id_of(weather);
+  for (size_t i = 0 ; i < moved_weather.from.size() ; i++)
+    if (moved_weather.at_[i] == weather)
+      looks = id_of(moved_weather.at_[moved_weather.from[i]]);
+  auto color = [&](int kind) { return &at<float>(sky, SKY_COLORS + kind * 12); };
+  float *a = color(COLOR_AMBIENT), *s = color(COLOR_SUNLIGHT), *f = color(COLOR_FOG);
+  log("sky in %08X at %.1f: weather %08X looks like %08X, ambient %.2f %.2f %.2f, sun %.2f %.2f %.2f, fog %.2f %.2f %.2f from %.0f to %.0f",
+      area, hour, id_of(weather), looks, a[0], a[1], a[2], s[0], s[1], s[2], f[0], f[1], f[2], at<float>(sky, SKY_FOG_NEAR), at<float>(sky, SKY_FOG_FAR));
+}
+
 // every interior and every world map has its own gravity
 // 'on' = false: back to normal
 inline void change_gravity(Ptr p, const Config &c, uint64_t seed, bool on = true) {

@@ -653,6 +653,8 @@ struct Scene {
       for (uint32_t v : { 0x18, 0x2C, 0x38, 0x44, 0x50, 0xA0 })
         at<uint32_t>(we, v) = 0xD00000 + v;
       at<uint32_t>(we, 0xE0) = i;
+      for (int time = 0 ; time < 4 ; time++)
+        at<uint32_t>(we, 0xE0 + 3 * 16 + time * 4) = i == 9 ? 0 : 0x00505050; // the last one is space
       at<uint32_t>(we, 0x2F0) = i;
       at<uint32_t>(we, 0x200) = i; // unknown part, stays
       weathers.push_back(we);
@@ -795,6 +797,7 @@ void test_forms() {
     CHECK(at<uint32_t>(p, 0xE0) == at<uint32_t>(p, 0x2F0) && at<uint32_t>(p, 0x200) == i);
   }
   CHECK(looks.size() == s.weathers.size());
+  CHECK(at<uint32_t>(s.weathers[9], 0xE0) == 9); // it's too dark for other places
   CHECK(s.jump.v.f >= 100 && s.jump.v.f <= 300);
 
   // names: same names, other places
@@ -1326,6 +1329,44 @@ void __thiscall fake_kill(void *actor, void *killer, float damage) {
     at<uint32_t>(actor, LIFE_STATE) = 2;
 }
 
+void test_sky() {
+  Scene s;
+  randomize(s, "loot=0", "a");
+  s.use();
+  static uint8_t sky[0x138], player[0x700];
+  static Ptr sky_ptr;
+  Ptr cell = s.w.add(T_CELL), world = s.w.add(T_WRLD);
+  at<Ptr>(player, REF_CELL) = cell;
+  sky_ptr = sky;
+  addr.sky = (uint32_t)&sky_ptr;
+  auto lines = [] {
+    std::string text = read_file(ARB_LOG);
+    int n = 0;
+    for (size_t at = 0 ; (at = text.find("sky in ", at)) != std::string::npos ; at++)
+      n++;
+    return n;
+  };
+  int before = lines();
+  at<Ptr>(sky, 0x10) = s.weathers[0];
+  at<float>(sky, 0xEC) = 13;
+  for (uint32_t ms : { 0, 6000 })
+    log_sky(player, ms);
+  CHECK(lines() == before); // indoors
+  at<Ptr>(cell, CELL_WORLD) = world;
+  for (uint32_t ms : { 7000, 8000, 12500, 13000, 20000 })
+    log_sky(player, ms);
+  CHECK(lines() == before + 1);
+  at<float>(sky, 0xEC) = 23;
+  for (uint32_t ms : { 21000, 27000 })
+    log_sky(player, ms);
+  CHECK(lines() == before + 2);
+  at<Ptr>(sky, 0x10) = 0;
+  log_sky(player, 40000);
+  sky_ptr = 0;
+  log_sky(player, 50000);
+  CHECK(lines() == before + 2);
+}
+
 void test_play() {
   World w;
   vault = &w;
@@ -1736,6 +1777,7 @@ int main() {
   test_core();
   test_files();
   test_few_lines();
+  test_sky();
   test_tags();
   test_choices();
   test_dump();

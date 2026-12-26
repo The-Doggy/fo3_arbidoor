@@ -641,6 +641,27 @@ inline void move_looks(const std::vector<Ptr> &w, const std::vector<size_t> &fro
   }
 }
 
+// 10 kinds of colors, each for sunrise, day, sunset and night, as 4 bytes
+enum { WEATHER_COLORS = 0xE0, COLOR_FOG = 1, COLOR_AMBIENT = 3, COLOR_SUNLIGHT = 4, DAY = 1, NIGHT = 3 };
+
+// how much light it gives, 0 to 510
+inline int weather_light(Ptr w, int time) {
+  int light = 0;
+  for (int kind : { COLOR_AMBIENT, COLOR_SUNLIGHT }) {
+    uint8_t *c = w + WEATHER_COLORS + kind * 16 + time * 4;
+    light += std::max({ c[0], c[1], c[2] });
+  }
+  return light;
+}
+
+// space, for example. anywhere else you wouldn't see a thing
+inline bool too_dark(Ptr w) {
+  for (int time = 0 ; time < 4 ; time++)
+    if (weather_light(w, time) < 16)
+      return true;
+  return weather_light(w, DAY) < 60;
+}
+
 inline void shuffle_weather(Forms &f, uint64_t seed) {
   // vtables of the objects inside that. they come along, so must be the same
   static const uint32_t vt[] = { 0x18, 0x2C, 0x38, 0x44, 0x50, 0xA0 };
@@ -654,13 +675,30 @@ inline void shuffle_weather(Forms &f, uint64_t seed) {
         return;
       }
   std::vector<size_t> from;
-  for (size_t i = 0 ; i < w.size() ; i++)
+  std::vector<size_t> bright; // the dark ones stay where they are
+  std::string light;
+  for (size_t i = 0 ; i < w.size() ; i++) {
     from.push_back(i);
-  Rng(seed, "weather").shuffle(from);
+    bool dark = too_dark(w[i]);
+    if (!dark)
+      bright.push_back(i);
+    char text[48];
+    snprintf(text, sizeof(text), " %08X:%d/%d%s", id_of(w[i]), weather_light(w[i], DAY), weather_light(w[i], NIGHT), dark ? "(dark)" : "");
+    if (light.size() > 400) { // a line can't be endless
+      log("light at day/night:%s", light.c_str());
+      light.clear();
+    }
+    light += text;
+  }
+  std::vector<size_t> looks = bright;
+  Rng(seed, "weather").shuffle(looks);
+  for (size_t i = 0 ; i < bright.size() ; i++)
+    from[bright[i]] = looks[i];
   move_looks(w, from);
   moved_weather.at_ = w;
   moved_weather.from = from;
-  log("weather: shuffled %u", w.size());
+  log("weather: shuffled %u, left out %u that are too dark", bright.size(), w.size() - bright.size());
+  log("light at day/night:%s", light.c_str());
 }
 
 inline void change_jump(const Config &c, uint64_t seed) {

@@ -17,6 +17,7 @@ template <typename T> inline T &at(void *p, uint32_t off) { return *(T*)((uint8_
 // not const so tests/ can point them at fake objects
 struct {
   uint32_t player     = 0x0107A104, // PlayerCharacter*
+           sky        = 0x0107A0E8, // Sky*
            all_forms  = 0x0106DD14, // map of form ID > TESForm*
            settings   = 0x010701A8, // game settings (GMST)
            game_alloc = 0x00401000, // the game's malloc: (size)

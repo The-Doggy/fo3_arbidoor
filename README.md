@@ -29,7 +29,7 @@ Each part has its own toggle in
 | `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice, unless they have no other line of that length |
 | `sound_effects` | all other sounds (off by default) |
 | `gravity` | different in every interior and world map |
-| `weather` | sky, light, fog and rain of all weathers |
+| `weather` | sky, light, fog and rain of all weathers. ones that are too dark, like space, stay where they are |
 | `jump_height` | one roll per seed |
 | `player_special`, `player_skills` | your points, moved around once when you first go outside. With `player_special_min`, `_max`, `player_skills_min` or `_max` filled in, new numbers in that range instead |
 | `npc_special`, `npc_skills` | everybody else's, from `_min` to `_max` |

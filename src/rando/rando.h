@@ -198,6 +198,7 @@ inline void tick() {
   st.played = true;
   if (near_door)
     near_door(p);
+  log_sky(p, scene.clock());
   if (!new_game_started())
     menu.shown = false; // the next new game asks again
   else if (!menu.shown) {
