@@ -1,6 +1,77 @@
-# Fallout3 door randomizer (arbidoor)
+# frando3, a Fallout 3 randomizer
 
-This is a FOSE plugin to randomize doors for purely Fallout 3. It aims for
+A FOSE plugin that randomizes Fallout 3. It started as
+[zlice's door randomizer, arbidoor](https://github.com/zlice/fo3_arbidoor), and now
+does the rest of the game too. All credit for the doors goes to zlice.
+
+Coming from arbidoor: delete `arbidoor.dll`. Your `arbidoor.ini` and
+`arbidoor.seed` are copied to the new names the first time, and `.arb` files are
+still used.
+
+Each part has its own toggle in
+[frando3.ini](./frando3.ini):
+
+| Toggle | What it does |
+|---|---|
+| `safe_story` | for when a scripted scene gets stuck (off by default): dad and other people the story needs keep their size, stats and gear, and gravity is normal until you leave Vault 101 |
+| `new_game_menu` | a menu at the start of a new game to switch everything that doesn't need a restart. Your choices are stored in `frando3.ini` (on by default) |
+| `help_stuck` | if someone gets stuck on a walk that the story waits for, moves them to where they want to go after 20 seconds (on by default) |
+| `play_scene` | for testing: jumps to a scene each time a save is loaded. The console command `PlayScene goat` does it once, `PlayScene` lists them. Use a save you don't need |
+| `skip_intro` | for testing: 1 skips your birth, 2 skips the whole childhood up to `Escape!`, 3 goes to the birthday party (off by default) |
+| `dump_scenes` | writes the scripts of the childhood scenes to `frando3_scenes.txt`, for hunting bugs. 2 does all quests (off by default) |
+| `doors` | where doors lead, see [Doors](#doors) |
+| `text_names` | names of people, items, places and quests. Things that had the same name still do, so every radroach gets the same new one |
+| `text_dialogue` | subtitles and your answers. Tags like `<Lie.>` stay on their option, `text_tags=1` moves them too |
+| `text_documents`, `text_quests`, `text_descriptions` | notes, books, terminals; objectives; perks, messages, loading screens |
+| `text_choices` | choices in message boxes, like the G.O.A.T. answers. What they do stays the same, and buttons like yes, no and cancel are left alone |
+| `text_terminals` | what you can pick in terminals |
+| `text_menus` | buttons and menus (off by default) |
+| `voice_lines` | which recording plays, mouths move along. Lines only swap with ones of about the same length, because scripted scenes wait for them. `voice_keep_speaker=1` keeps everyone's voice, unless they have no other line of that length |
+| `sound_effects` | all other sounds (off by default) |
+| `gravity` | different in every interior and world map |
+| `weather` | sky, light, fog and rain of all weathers |
+| `jump_height` | one roll per seed |
+| `player_special`, `player_skills` | your points, moved around once when you first go outside. With `player_special_min`, `_max`, `player_skills_min` or `_max` filled in, new numbers in that range instead |
+| `npc_special`, `npc_skills` | everybody else's, from `_min` to `_max` |
+| `npc_size`, `creature_size` | people the story needs only change a little, or they get stuck in doors |
+| `enemy_types` | who is in the game's spawn lists |
+| `npc_weapons`, `npc_armor` | what people carry and wear. Children only get other children's clothes |
+| `loot` | containers, shops, drops. Quest items stay put |
+
+Sizes, gravity and jump height have `_min` and `_max` multipliers.
+
+Most settings are read again when you load a save. Dialogue and other text from
+the game's files (all `text_` ones but `text_names` and `text_menus`), voice
+lines, sound effects, `seed` and the door areas need a restart of the game.
+What you turn off is put back like it was. Your own SPECIAL and skills are
+changed only once and are part of your save.
+
+Everything but doors is decided by `seed`. Same seed, settings and DLCs give the same
+game. The seed in use is in `frando3.seed` if you didn't set one.
+
+The game's files are never changed. **Make a backup of your saves anyway**, and
+don't load them without the mod afterwards: what is in a container or
+who spawned somewhere is stored in the save once you've been there.
+
+### If something doesn't work
+
+`frando3.log` (next to the Fallout 3 exe) lists what was randomized. If the
+mod finds something in the game that it doesn't expect, it leaves that part
+alone and writes a line with `SKIPPED`. Please add the log to bug reports.
+
+### Known limits
+
+- People and creatures that are placed by hand keep their type, only spawn
+  lists are shuffled.
+- Items lying around in the world are not randomized, only containers,
+  shops and inventories.
+- Changes to people (size, gear, enemy types) don't affect ones a save already
+  met, until their area resets.
+- Names of map markers don't change.
+
+# Doors
+
+It aims for
 all doors to be reachable without the use of console, glitches or speedrun
 tricks, although some are tricky and require unintended clever climbing.
 
@@ -17,6 +88,8 @@ Quest locked doors and any that change due to scripts are not included.
 
 # Installation
 
+(same for the whole mod)
+
 Make sure you have Fallout 3 version 1.7.0.3.
 
 GOG is at this version, Steam requires a downpatch
@@ -24,9 +97,9 @@ GOG is at this version, Steam requires a downpatch
 
 Assuming you have [FOSE](https://www.nexusmods.com/fallout3/mods/8606) installed.
 
-- Put `arbidoor.dll` in `Fallout 3\Data\fose\plugins`
+- Put `frando3.dll` in `Fallout 3\Data\fose\plugins`
 
-- Put `arbidoor.ini` in `Fallout 3\` (alongside fose_loader and Fallout3 exe files)
+- Put `frando3.ini` in `Fallout 3\` (alongside fose_loader and Fallout3 exe files)
 
 Seed '.arb' files will be in `Fallout 3\` (alongside fose_loader and Fallout 3 exe files)
 
@@ -34,21 +107,27 @@ If this does not seem to work, make sure:
 
 - DLCs you have configured are enabled and active
 
-- fose.log says `arbidoor` was loaded correctly
+- fose.log says `FO3frando3` was loaded correctly
 
 - try to rename `.arb` file and see if a new one works
 
-# Config arbidoor.ini
+# Config frando3.ini
 
 Pretty self explanatory, but some lengthier explanations of
-[arbidoor.ini](./arbidoor.ini)
+[frando3.ini](./frando3.ini)
 
 ### General options
 
 #### - enabled
 
+The whole mod.
+
+#### - doors
+
 Can be toggled during gameplay. A save-load will un/randomize doors with
 the player's seed file.
+
+New seed files are random unless `seed` is set.
 
 #### - sane_doors
 
@@ -302,3 +381,14 @@ moving doors around isn't doing it any favors.
 # Thanks
 
 Thanks to everyone who helped test and ChaseDel for the thumbnail!
+
+Addresses and layouts of the game's data come from the work of
+[FOSE](https://www.nexusmods.com/fallout3/mods/8606),
+[ButcherPeteFOSE](https://github.com/c6-dev/ButcherPeteFOSE) and
+[FO3WithMe](https://github.com/Marcm2003/FO3WithMe).
+
+# Building
+
+On Linux with `g++-mingw-w64-i686-win32`, from `src/`: the command at the top of
+[frando3.cpp](./src/frando3.cpp). Tests that don't need the game are in
+[tests/](./tests/test_rando.cpp), they run in wine.

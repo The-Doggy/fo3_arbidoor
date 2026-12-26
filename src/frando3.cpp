@@ -1,9 +1,10 @@
 // author: zlice
+// full randomizer (rando/): The-Doggy
 // license: MIT (see LICENSE file or https://mit-license.org)
 
 // compile with mingw32, or you know, suffer MSVC
 //
-// i686-w64-mingw32-g++ -mdll -mwindows -fpermissive -masm=intel -Os -s -static -o arbidoor.dll arbidoor.cpp
+// i686-w64-mingw32-g++ -mdll -mwindows -fpermissive -masm=intel -Os -s -static -o frando3.dll frando3.cpp
 //
 // permissive, because with all this pointer math the compiler can shut up
 // intel, because at&t syntax? are you crazy?
@@ -18,6 +19,7 @@
 #include <fileapi.h>
 #include <handleapi.h>
 
+#include "rando/rando.h" // everything that is not doors
 #include "doors.h" // some vars and arrays of doors
 #include "cell_sw.h" // list of cells with door ids
 #include "SafeWrite.cpp" // fose rewrite
@@ -25,7 +27,7 @@
 
 using namespace std;
 
-#define ARBVERSION 10
+#define ARBVERSION 29
 
 // 0-based start of DLC in areas[] below
 // areas_enabled[DLC_START] = anchorage
@@ -67,28 +69,14 @@ int player_changed = 0; // if player(seed)-name are different
 int dlc_ids[5] = { 0, 0, 0, 0, 0 }; // ??xxxxxx ID of DLCs loaded once at game start
 
 
-// first functions rely on asm
-
-// player name is [[[hardcoded_ptr] + 0x1C] + 0xD0 + 0x4]
+// sets player_name, and player_changed if it's a different one
 void get_player_name() {
-  char *new_name = 0;
-  asm volatile("mov ecx, [0x107A104];" // hardcoded (1.7.0.3) static pointer
-      "add ecx, 0x1C;" // to player struct
-      "mov ecx, [ecx];"
-      "add ecx, 0xD4;" // to player name
-      "mov ecx, [ecx];"
-      : "=r"(new_name) );
-  // strcpy with setter
-  size_t nm_pos = 0;
-  player_changed = 0;
-  while (nm_pos < 19 && new_name[nm_pos] != 0) {
-    // set multiple times, less instructions than checking
-    player_changed |= player_name[nm_pos] != new_name[nm_pos];
-    player_name[nm_pos] = new_name[nm_pos];
-    nm_pos++;
-  }
-  if (nm_pos > 0) // cap new null terminated string
-    player_name[nm_pos] = 0;
+  // no name if the naming part was skipped (skip_intro). a .arb needs one
+  string new_name = rando::character_name().substr(0, 19);
+  if (new_name.empty() )
+    new_name = "unnamed";
+  player_changed = new_name != player_name;
+  strcpy(player_name, new_name.c_str() );
 }
 
 
@@ -223,7 +211,10 @@ int add_doors_of(const uint32_t *area_doors, int dlcid) {
 // randomize our <refr-id> : <refr-id> hashmap
 // and if sane_doors try to match pairs and make all paths reachable
 void shuffle_doors() {
-  rgen.seed(rand_dev() ); // mersenne_twister_engine seeded randomness
+  if (rando::st.own_seed) // seed= in the .ini, share it and get the same doors
+    rgen.seed((uint32_t)rando::Rng(rando::st.seed, "doors").next() );
+  else
+    rgen.seed(rand_dev() ); // mersenne_twister_engine seeded randomness
   src_distrib = uniform_int_distribution<uint32_t>(10000, 1000000);
   dst_distrib = uniform_int_distribution<uint32_t>(0, TOT_DOORS - 1);
 
@@ -427,8 +418,9 @@ void overwrite_doors(int do_orig_doors) {
   for (auto [from_door, to_door] : arbidoor) {
     uint32_t from_ptr16 = door_16_map[from_door],
              to_ptr1b = door_1b_map[do_orig_doors ? from_door : to_door];
-    // this should NOT happen. but if it does you're screwed
-    // if (from_ptr16 == 0 || to_ptr1b == 0) continue;
+    // this should NOT happen, but a door that stays as it was beats a crash
+    if (from_ptr16 == 0 || to_ptr1b == 0)
+      continue;
     *(uint32_t*)(from_ptr16) = to_ptr1b;
   }
 
@@ -508,61 +500,24 @@ void load_seed() {
 } // load_seed()
 
 
-// read the config file arbidoor.ini
+// read the door settings of frando3.ini, the rest is in rando/core.h
 void read_cfg() {
-  string line, key, val;
-  char cfg_buf[5000]; // should be 500 bytes, 10x less
-  uint32_t line_start = 0, line_end = 0, eq_pos = string::npos,
-           file_sz = 0, file_sz_hi = 0;
+  // same order as cfg.areas_enabled[]
+  const char *areas[10] = {
+    "fo3base_enabled", "vault101child_enabled", "tranquility_enabled",
+    "vault87_enabled", "ravenrock_enabled", "anchorage_enabled",
+    "pitt_enabled", "pointlookout_enabled", "zeta_enabled", "brokensteel_enabled"
+  };
+  rando::Ini ini;
+  ini.parse(rando::read_file(ARB_INI) );
+  if (ini.vals.empty() ) // missing or being written right now
+    return;
 
-  HANDLE cfg_file = CreateFile("arbidoor.ini", GENERIC_READ, 0,
-                   0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-
-  if (cfg_file != INVALID_HANDLE_VALUE) { // if open
-  file_sz = GetFileSize(cfg_file, (LPDWORD)&file_sz_hi);
-  ReadFile(cfg_file, cfg_buf, file_sz, 0, 0);
-
-  while (line_end < file_sz) {
-    while (cfg_buf[line_end] != '\n') // get next line
-      line_end++;
-    if (cfg_buf[line_end - 1] == '\r')
-      cfg_buf[line_end - 1] = 0; // windows newlines do \r\n
-    cfg_buf[line_end] = 0; // the \n
-
-    line = cfg_buf+line_start;
-    const unsigned char cmt_chk = line.c_str()[0];
-
-    if ((cmt_chk >= 'a' && cmt_chk <= 'z')
-       || (cmt_chk >= 'A' && cmt_chk <= 'Z') ) {
-
-      for (int i = 0 ; i < line.length() ; i++)
-        line[i] = tolower(line[i]);
-
-      eq_pos = line.find('=');
-
-      if (eq_pos != string::npos) {
-        key = line.substr(0, eq_pos);
-        val = line.substr(eq_pos+1);
-        // cheating. anything that's not '1' will be 0
-        int _enabled = val == "1" ? 1 : 0;
-        if (key == "enabled")                    cfg.enabled = _enabled;
-        else if (key == "sane_doors")            cfg.sane_doors = _enabled;
-        else if (key == "fo3base_enabled")       cfg.areas_enabled[0] = _enabled;
-        else if (key == "vault101child_enabled") cfg.areas_enabled[1] = _enabled;
-        else if (key == "tranquility_enabled")   cfg.areas_enabled[2] = _enabled;
-        else if (key == "vault87_enabled")       cfg.areas_enabled[3] = _enabled;
-        else if (key == "ravenrock_enabled")     cfg.areas_enabled[4] = _enabled;
-        else if (key == "anchorage_enabled")     cfg.areas_enabled[5] = _enabled;
-        else if (key == "pitt_enabled")          cfg.areas_enabled[6] = _enabled;
-        else if (key == "pointlookout_enabled")  cfg.areas_enabled[7] = _enabled;
-        else if (key == "zeta_enabled")          cfg.areas_enabled[8] = _enabled;
-        else if (key == "brokensteel_enabled")   cfg.areas_enabled[9] = _enabled;
-      }
-    } // if not a comment
-    line_start = ++line_end;
-  } // while read
-  CloseHandle(cfg_file);
-  } // if open
+  // 'doors' only toggles doors, 'enabled' is the whole mod
+  cfg.enabled = ini.flag("enabled", 1) && ini.flag("doors", 1);
+  cfg.sane_doors = ini.flag("sane_doors", cfg.sane_doors);
+  for (int i = 0 ; i < 10 ; i++)
+    cfg.areas_enabled[i] = ini.flag(areas[i], cfg.areas_enabled[i]);
 } // read_cfg()
 
 
@@ -586,6 +541,7 @@ void load_rando() {
   };
 
   get_player_name(); // sets player_changed if we change player name
+  rando::log("save is loaded, character '%s'", player_name);
 
   read_cfg(); // sets cfg struct. mainly for first time seed gens.
   // or for 'enabled' for hot-dis/en-abling to un/re-randomize doors.
@@ -633,6 +589,7 @@ void load_rando() {
   }
 
   overwrite_doors(0); // MAGIC
+  rando::log("doors: %d", (int)arbidoor.size() );
 } // load_rando
 
 
@@ -645,7 +602,9 @@ void load_rando() {
 // NOTE: this also fixes crashes when loading different
 //       player saves back and forward, like 1>2>1
 void reset_doors() {
+  rando::log("loading a save"); // so a log shows where a crash happened
   overwrite_doors(1); // nuke
+  rando::before_load(); // in case the main menu didn't get to it yet
 }
 
 void __declspec(naked) hijack_preload() {
@@ -696,7 +655,7 @@ BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpreserved) {
 // prevent mingw32 mangling to _FOSE names
 bool __declspec(dllexport) FOSEPlugin_Query(const FOSEInterface *fose, PluginInfo *info) {
   info->infoVersion = PluginInfo::kInfoVersion; // static always 1 ?
-  info->name = "FO3arbidoor";
+  info->name = MOD_NAME;
   info->version = ARBVERSION;
 
   // since this is no longer developed, and you should always be on 1.7.0.3
@@ -705,6 +664,9 @@ bool __declspec(dllexport) FOSEPlugin_Query(const FOSEInterface *fose, PluginInf
 }
 
 bool __declspec(dllexport) FOSEPlugin_Load(const FOSEInterface *fose) {
+  if (!rando::start(fose, ARBVERSION))
+    return false;
+
   // hijack start of fo3_load_save() function
   WriteRelCall(0x006D5756, uint32_t(hijack_preload) );
   // hijack end of fo3_load_save() function
